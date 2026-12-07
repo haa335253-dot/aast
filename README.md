@@ -8,7 +8,7 @@ Production-ready bilingual (Arabic RTL / English LTR) hospital inventory, asset 
 ## 1. Architecture & Security Model
 
 - **Frontend (Browser / Vite SPA)**: Connects directly to Firebase (`firebase-applet-config.json`) using Firebase Authentication and Cloud Firestore.
-- **Database Security & Integrity (`firestore.rules`)**: Zero-trust default-deny Cloud Firestore security rules enforce RBAC (`super_admin`, `warehouse_manager`, `storekeeper`, `approver`, `department_user`, `auditor`), verified email sessions, anti-self-approval on adjustments and stock counts, immutable ledger entries (`stock_movements`, `approval_history`, `audit_logs`), atomic uniqueness locks (`uniqueness_locks`), and monotonic sequence counters (`system_counters`).
+- **Database Security & Integrity (`firestore.rules`)**: Zero-trust default-deny Cloud Firestore security rules enforce RBAC (`super_admin`, `warehouse_manager`, `storekeeper`, `approver`, `department_user`, `auditor`), Custom Claims (`superAdmin: true`), anti-self-approval on adjustments and stock counts, immutable ledger entries (`stock_movements`, `approval_history`, `audit_logs`), atomic uniqueness locks (`uniqueness_locks`), and monotonic sequence counters (`system_counters`).
 - **Private Attachments (Spark-Compatible)**: Uploaded receipts, return inspection photos, asset attachments, and imported PDFs are persisted in chunked Firestore documents (`stored_files/{id}/chunks/*`) with strict size and permission validation.
 
 ---
@@ -16,11 +16,9 @@ Production-ready bilingual (Arabic RTL / English LTR) hospital inventory, asset 
 ## 2. Firebase Console Setup (One-Time Checklist)
 
 1. Open [Firebase Console](https://console.firebase.google.com/) for project **`gen-lang-client-0699411326`**.
-2. Go to **Authentication → Sign-in method** and ensure **both** providers are enabled:
-   - **Google** (for one-click hospital staff Google sign-in and super-admin bootstrap).
-   - **Email/Password** (required so staff accounts created in **Users & Audit** can sign in via email + password and reset passwords).
+2. Go to **Authentication → Sign-in method** and enable **Email/Password** (with Google Sign-In disabled; email verification is not required).
 3. Ensure `firestore.rules` is deployed to Firestore database **`ai-studio-aasthospitalinve-ab2c504c-f3bc-4b62-a19f-7467d636ade9`**.
-4. Sign in with the primary Super Admin Google account (`haa335253@gmail.com`): the first sign-in automatically bootstraps `user_profiles/{uid}`, Central Warehouse (`wh_central`), `hospital_settings`, and the 7 default system item categories.
+4. Sign in with the primary Super Admin Email/Password account (`amgadshazly1@gmail.com`): the first sign-in automatically ensures `user_profiles/{uid}`, Central Warehouse (`wh_central`), `hospital_settings`, and the 7 default system item categories.
 
 ---
 

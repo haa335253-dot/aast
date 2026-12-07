@@ -1545,6 +1545,12 @@ export async function updateUserProfileDoc(
   if (targetUser.id === actor.id && !updates.is_active) {
     throw new Error('You cannot deactivate your own account');
   }
+  if (
+    targetUser.email.trim().toLowerCase() === 'amgadshazly1@gmail.com' &&
+    (updates.role !== 'super_admin' || !updates.is_active)
+  ) {
+    throw new Error('Primary Super Admin account cannot be demoted or deactivated');
+  }
   try {
     await runTransaction(db, async (tx) => {
       tx.update(doc(db, 'user_profiles', targetUser.id), {
@@ -1587,6 +1593,9 @@ export async function toggleUserProfileActive(
 ): Promise<boolean> {
   if (targetUser.id === actor.id && targetUser.is_active) {
     throw new Error('You cannot deactivate your own account');
+  }
+  if (targetUser.email.trim().toLowerCase() === 'amgadshazly1@gmail.com' && targetUser.is_active) {
+    throw new Error('Primary Super Admin account cannot be deactivated');
   }
   const nextActive = !targetUser.is_active;
   try {

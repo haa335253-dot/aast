@@ -1,7 +1,7 @@
 # Security Specification — AAST Hospital Inventory Management System (AHIMS)
 
 ## 1. Core Data Invariants
-1. **Strict RBAC & Active Status**: Every operational read and write requires an authenticated, email-verified user (`request.auth.token.email_verified == true`) with an active document in `/user_profiles/{uid}` (`is_active == true`). Deactivated users lose all access immediately.
+1. **Strict RBAC & Active Status**: Every operational read and write requires an authenticated Firebase user (`request.auth != null`) with an active document in `/user_profiles/{uid}` (`is_active == true`), or a `superAdmin: true` Custom Claim. Deactivated users lose all access immediately.
 2. **Anti-Self-Approval (Segregation of Duties)**:
    - `stock_receipts`: A user cannot approve or reject a receipt where `created_by == request.auth.uid` or `received_by == request.auth.uid`.
    - `inventory_counts`: A user cannot approve or reject a count session where `created_by == request.auth.uid` or `counted_by == request.auth.uid`.
@@ -24,7 +24,7 @@
 
 ## 2. Dirty Dozen Adversarial Payloads
 1. **Unauthenticated Write**: Creating `/items/item1` with `request.auth == null` -> `PERMISSION_DENIED`.
-2. **Unverified Admin Email Spoof**: Creating `/user_profiles/uid1` with `role: "super_admin"` when `token.email == "haa335253@gmail.com"` but `token.email_verified == false` -> `PERMISSION_DENIED`.
+2. **Protected Primary Super Admin**: Updating `amgadshazly1@gmail.com` to a non-`super_admin` role or `is_active: false` -> `PERMISSION_DENIED`.
 3. **Self-Assigned Privilege Escalation**: `department_user` updating `/user_profiles/{ownUid}` with `{ role: "super_admin" }` -> `PERMISSION_DENIED`.
 4. **Shadow Ghost Field Injection**: Creating `/suppliers/sup1` with `{ ..., isVerified: true }` -> `PERMISSION_DENIED` (blocked by `keys().hasOnly(...)`).
 5. **Self-Approval Bypass**: Creator (`uidA`) updating `/stock_receipts/rc1` from `pending_approval` to `approved` -> `PERMISSION_DENIED`.

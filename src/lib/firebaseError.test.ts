@@ -48,12 +48,14 @@ test('formatFirebaseError translates business invariants and Firebase codes into
     'ar'
   );
   assert.ok(opNotAllowedAr.includes('Email/Password'));
+  assert.equal(opNotAllowedAr.includes('Google'), false);
 
   const pwdDisabledEn = formatFirebaseError(
     new Error('PASSWORD_LOGIN_DISABLED'),
     'en'
   );
   assert.ok(pwdDisabledEn.includes('Email/Password sign-in is not enabled'));
+  assert.equal(pwdDisabledEn.includes('Google'), false);
 });
 
 test('validateFirebaseClientConfig rejects missing required Firebase keys', () => {

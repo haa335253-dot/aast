@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
-  sendEmailVerification,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -145,7 +144,6 @@ export default function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseReady, setFirebaseReady] = useState(firebaseConfigValid);
-  const [pendingVerificationUser, setPendingVerificationUser] = useState<{ email: string } | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState('');
   const [dataError, setDataError] = useState<DataLoadErrorState | null>(null);
@@ -273,73 +271,99 @@ export default function App() {
     [lang]
   );
 
+  const syncInFlightRef = useRef<{ uid: string; promise: Promise<UserProfile | null> } | null>(null);
+
   const syncFirebaseUser = useCallback(
     async (fbUser: User | null, recordSignInEvent: boolean = false) => {
       setAuthError('');
-      setPendingVerificationUser(null);
 
       if (!fbUser) {
+        syncInFlightRef.current = null;
         loginAuditLoggedRef.current = null;
         setUserProfile(null);
         return;
       }
 
-      if (!fbUser.emailVerified) {
-        setPendingVerificationUser({ email: fbUser.email || '' });
-        setUserProfile(null);
+      const activeSync = syncInFlightRef.current;
+      if (activeSync && activeSync.uid === fbUser.uid) {
+        const syncedProfile = await activeSync.promise;
+        if (syncedProfile && recordSignInEvent && loginAuditLoggedRef.current !== fbUser.uid) {
+          loginAuditLoggedRef.current = fbUser.uid;
+          await recordAuditLog(syncedProfile, {
+            action: 'USER_LOGIN',
+            documentType: 'auth_session',
+            documentId: syncedProfile.id,
+            documentNumber: syncedProfile.email,
+            details: `User signed in via Firebase Auth (${syncedProfile.role})`,
+          }).catch(() => undefined);
+        }
         return;
       }
 
-      try {
-        // Ensure bootstrapped Super Admin profile exists on first Google login
-        let profile = await ensureBootstrappedAdminProfile(fbUser);
-        if (!profile) {
-          profile = await fetchUserProfileByUid(fbUser.uid);
-        }
+      const syncTask = (async (): Promise<UserProfile | null> => {
+        try {
+          // Ensure fresh ID token & Custom Claims (e.g. superAdmin: true) before reading/bootstrapping Firestore
+          await fbUser.getIdTokenResult(true).catch(() => undefined);
 
-        if (!profile) {
-          setAuthError(
-            lang === 'ar'
-              ? 'تمت المصادقة عبر Firebase بنجاح، لكن لم يتم إعداد ملف الصلاحيات لهذا الحساب بعد. يرجى مراجعة مدير النظام.'
-              : 'Signed in via Firebase Auth, but no ERP role profile has been provisioned for this account yet. Contact your Super Admin.'
-          );
-          await signOut(firebaseAuth).catch(() => undefined);
+          // Ensure primary Super Admin profile exists on first Email/Password sign-in
+          let profile = await ensureBootstrappedAdminProfile(fbUser);
+          if (!profile) {
+            profile = await fetchUserProfileByUid(fbUser.uid);
+          }
+
+          if (!profile) {
+            setAuthError(
+              lang === 'ar'
+                ? 'تمت المصادقة عبر Firebase بنجاح، لكن لم يتم إعداد ملف الصلاحيات لهذا الحساب بعد. يرجى مراجعة مدير النظام.'
+                : 'Signed in via Firebase Auth, but no ERP role profile has been provisioned for this account yet. Contact your Super Admin.'
+            );
+            await signOut(firebaseAuth).catch(() => undefined);
+            setUserProfile(null);
+            return null;
+          }
+
+          if (!profile.is_active) {
+            setAuthError(
+              lang === 'ar'
+                ? 'تم إيقاف هذا الحساب. يرجى التواصل مع مدير النظام.'
+                : 'This account has been deactivated. Contact your Super Admin.'
+            );
+            await signOut(firebaseAuth).catch(() => undefined);
+            setUserProfile(null);
+            return null;
+          }
+
+          setUserProfile(profile);
+
+          if (recordSignInEvent && loginAuditLoggedRef.current !== fbUser.uid) {
+            loginAuditLoggedRef.current = fbUser.uid;
+            await recordAuditLog(profile, {
+              action: 'USER_LOGIN',
+              documentType: 'auth_session',
+              documentId: profile.id,
+              documentNumber: profile.email,
+              details: `User signed in via Firebase Auth (${profile.role})`,
+            }).catch(() => undefined);
+          }
+
+          await ensureBootstrapSeeded(profile);
+          await loadAllErpDataForProfile(profile);
+          return profile;
+        } catch (err) {
+          const category = classifyFirebaseError(err);
+          console.error('[AAST ERP User Profile Sync Error]', { category, err });
+          setAuthError(formatFirebaseError(err, lang));
           setUserProfile(null);
-          return;
+          return null;
+        } finally {
+          if (syncInFlightRef.current?.uid === fbUser.uid) {
+            syncInFlightRef.current = null;
+          }
         }
+      })();
 
-        if (!profile.is_active) {
-          setAuthError(
-            lang === 'ar'
-              ? 'تم إيقاف هذا الحساب. يرجى التواصل مع مدير النظام.'
-              : 'This account has been deactivated. Contact your Super Admin.'
-          );
-          await signOut(firebaseAuth).catch(() => undefined);
-          setUserProfile(null);
-          return;
-        }
-
-        setUserProfile(profile);
-
-        if (recordSignInEvent && loginAuditLoggedRef.current !== fbUser.uid) {
-          loginAuditLoggedRef.current = fbUser.uid;
-          await recordAuditLog(profile, {
-            action: 'USER_LOGIN',
-            documentType: 'auth_session',
-            documentId: profile.id,
-            documentNumber: profile.email,
-            details: `User signed in via Firebase Auth (${profile.role})`,
-          }).catch(() => undefined);
-        }
-
-        await ensureBootstrapSeeded(profile);
-        await loadAllErpDataForProfile(profile);
-      } catch (err) {
-        const category = classifyFirebaseError(err);
-        console.error('[AAST ERP User Profile Sync Error]', { category, err });
-        setAuthError(formatFirebaseError(err, lang));
-        setUserProfile(null);
-      }
+      syncInFlightRef.current = { uid: fbUser.uid, promise: syncTask };
+      await syncTask;
     },
     [lang, loadAllErpDataForProfile]
   );
@@ -439,7 +463,6 @@ export default function App() {
   const handleSignOut = async () => {
     await signOut(firebaseAuth).catch(() => undefined);
     loginAuditLoggedRef.current = null;
-    setPendingVerificationUser(null);
     setUserProfile(null);
     setActiveSection('dashboard');
     setNavigationIntent(null);
@@ -550,23 +573,10 @@ export default function App() {
           onToggleLang={toggleLang}
           firebaseReady={firebaseReady}
           authError={authError}
-          pendingVerificationUser={pendingVerificationUser}
           onRetryInit={retryConnectionAndSync}
           onSignedIn={async () => {
             await syncFirebaseUser(firebaseAuth.currentUser, true);
           }}
-          onResendVerification={async () => {
-            if (firebaseAuth.currentUser) {
-              await sendEmailVerification(firebaseAuth.currentUser);
-            }
-          }}
-          onCheckVerification={async () => {
-            if (firebaseAuth.currentUser) {
-              await firebaseAuth.currentUser.reload();
-              await syncFirebaseUser(firebaseAuth.currentUser, true);
-            }
-          }}
-          onSignOutPending={handleSignOut}
         />
         <ToastBanner
           toasts={toasts}

@@ -6,6 +6,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -55,7 +56,8 @@ import {
   type Warehouse,
 } from '../types/erp';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'haa335253@gmail.com';
+export const PRIMARY_SUPER_ADMIN_EMAIL = 'amgadshazly1@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = PRIMARY_SUPER_ADMIN_EMAIL;
 export const HOSPITAL_SETTINGS_DOC_ID = '00000000-0000-0000-0000-000000000001';
 export const CENTRAL_WAREHOUSE_DOC_ID = 'wh_central';
 
@@ -165,38 +167,56 @@ export async function fetchUserProfileByUid(uid: string): Promise<UserProfile | 
   }
 }
 
+const bootstrapInFlightByUid = new Map<string, Promise<UserProfile | null>>();
+
 export async function ensureBootstrappedAdminProfile(user: User): Promise<UserProfile | null> {
-  if (
-    !user.email ||
-    user.email.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL ||
-    !user.emailVerified
-  ) {
+  if (!user.email || user.email.toLowerCase() !== PRIMARY_SUPER_ADMIN_EMAIL) {
     return null;
   }
 
-  const existing = await fetchUserProfileByUid(user.uid);
-  if (existing) return existing;
-
-  const path = `user_profiles/${user.uid}`;
-  const displayName = user.displayName || 'System Administrator';
-  try {
-    await setDoc(doc(db, 'user_profiles', user.uid), {
-      id: user.uid,
-      email: user.email,
-      full_name_ar: 'مدير النظام العام',
-      full_name_en: displayName,
-      role: 'super_admin',
-      department_id: null,
-      phone: '',
-      is_active: true,
-      created_at: serverTimestamp(),
-      updated_at: serverTimestamp(),
-    });
-    const created = await fetchUserProfileByUid(user.uid);
-    return created;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+  const inflight = bootstrapInFlightByUid.get(user.uid);
+  if (inflight) {
+    return inflight;
   }
+
+  const task = (async (): Promise<UserProfile | null> => {
+    const existing = await fetchUserProfileByUid(user.uid);
+    if (existing) return existing;
+
+    const path = `user_profiles/${user.uid}`;
+    const displayName = user.displayName || 'System Administrator';
+    const profileRef = doc(db, 'user_profiles', user.uid);
+    try {
+      const txExisting = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(profileRef);
+        if (snap.exists()) {
+          return mapDocData<UserProfile>(snap.id, snap.data() as Record<string, unknown>);
+        }
+        tx.set(profileRef, {
+          id: user.uid,
+          email: user.email,
+          full_name_ar: 'مدير النظام العام',
+          full_name_en: displayName,
+          role: 'super_admin',
+          department_id: null,
+          phone: '',
+          is_active: true,
+          created_at: serverTimestamp(),
+          updated_at: serverTimestamp(),
+        });
+        return null;
+      });
+      if (txExisting) return txExisting;
+      return await fetchUserProfileByUid(user.uid);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  })().finally(() => {
+    bootstrapInFlightByUid.delete(user.uid);
+  });
+
+  bootstrapInFlightByUid.set(user.uid, task);
+  return task;
 }
 
 export async function fetchHospitalSettings(): Promise<HospitalSettings> {

@@ -479,7 +479,7 @@ export function SettingsView({
               <span>Firebase Auth</span>
             </p>
             <p className="text-[11px] text-slate-500">
-              {isAr ? 'Google + البريد الإلكتروني' : 'Google + Email/Password'}
+              {isAr ? 'البريد الإلكتروني وكلمة المرور' : 'Email & Password'}
             </p>
           </div>
           <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5">

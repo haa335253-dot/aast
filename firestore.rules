@@ -27,12 +27,21 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function hasSuperAdminClaim() {
+      return isSignedIn()
+        && ('superAdmin' in request.auth.token)
+        && request.auth.token.superAdmin == true;
+    }
+
+    function isPrimaryOwnerEmail() {
+      return isSignedIn()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'amgadshazly1@gmail.com';
     }
 
     function isBootstrappedAdminEmail() {
-      return isVerifiedUser() && request.auth.token.email == 'haa335253@gmail.com';
+      return hasSuperAdminClaim() || isPrimaryOwnerEmail();
     }
 
     function userProfilePath(uid) {
@@ -48,7 +57,7 @@ service cloud.firestore {
     }
 
     function isActiveUser() {
-      return isVerifiedUser() && hasProfile() && currentProfile().is_active == true;
+      return isSignedIn() && hasProfile() && currentProfile().is_active == true;
     }
 
     function currentRole() {
@@ -809,19 +818,19 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isPrivilegedUserReader());
       allow list: if isSignedIn() && (isPrivilegedUserReader() || resource.data.id == request.auth.uid);
       allow create: if isValidId(userId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUserProfile(incoming())
         && incoming().id == userId
         && incoming().created_at == request.time
         && incoming().updated_at == request.time
         && (
-          isSuperAdmin()
-          || (
+          (
             userId == request.auth.uid
             && isBootstrappedAdminEmail()
             && incoming().role == 'super_admin'
             && incoming().is_active == true
           )
+          || isSuperAdmin()
         );
       allow update: if isValidId(userId)
         && isSuperAdmin()
@@ -830,14 +839,18 @@ service cloud.firestore {
         && incoming().created_at == existing().created_at
         && incoming().updated_at == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['full_name_ar', 'full_name_en', 'role', 'department_id', 'phone', 'is_active', 'updated_at'])
-        && !(userId == request.auth.uid && incoming().is_active == false);
+        && !(userId == request.auth.uid && incoming().is_active == false)
+        && (
+          existing().email.lower() != 'amgadshazly1@gmail.com'
+          || (incoming().role == 'super_admin' && incoming().is_active == true)
+        );
       allow delete: if false;
     }
 
     // 2. Hospital Settings & Logo
     match /hospital_settings/{settingId} {
       allow get: if isValidId(settingId) && (isActiveUser() || isBootstrappedAdminEmail());
-      allow list: if (isActiveUser() || isBootstrappedAdminEmail()) && resource.data.id is string;
+      allow list: if isActiveUser() || isBootstrappedAdminEmail();
       allow create: if isValidId(settingId)
         && isManagerOrAdmin()
         && isValidHospitalSettings(incoming())
@@ -885,7 +898,7 @@ service cloud.firestore {
     // 4. Master Catalog & Organization Collections
     match /warehouses/{warehouseId} {
       allow get: if isValidId(warehouseId) && (isActiveUser() || isBootstrappedAdminEmail());
-      allow list: if (isActiveUser() || isBootstrappedAdminEmail()) && resource.data.status in ['active', 'inactive'];
+      allow list: if isActiveUser() || isBootstrappedAdminEmail();
       allow create: if isValidId(warehouseId)
         && isManagerOrAdmin()
         && isValidWarehouse(incoming())
@@ -904,7 +917,7 @@ service cloud.firestore {
 
     match /storage_locations/{locationId} {
       allow get: if isValidId(locationId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(locationId)
         && isWarehouseStaff()
         && isValidStorageLocation(incoming())
@@ -924,7 +937,7 @@ service cloud.firestore {
 
     match /departments/{departmentId} {
       allow get: if isValidId(departmentId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['active', 'inactive'];
+      allow list: if isActiveUser();
       allow create: if isValidId(departmentId)
         && isManagerOrAdmin()
         && isValidDepartment(incoming())
@@ -943,7 +956,7 @@ service cloud.firestore {
 
     match /suppliers/{supplierId} {
       allow get: if isValidId(supplierId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['active', 'inactive'];
+      allow list: if isActiveUser();
       allow create: if isValidId(supplierId)
         && isWarehouseStaff()
         && isValidSupplier(incoming())
@@ -962,7 +975,7 @@ service cloud.firestore {
 
     match /item_categories/{categoryId} {
       allow get: if isValidId(categoryId) && (isActiveUser() || isBootstrappedAdminEmail());
-      allow list: if (isActiveUser() || isBootstrappedAdminEmail()) && resource.data.name is string;
+      allow list: if isActiveUser() || isBootstrappedAdminEmail();
       allow create: if isValidId(categoryId)
         && isWarehouseStaff()
         && isValidItemCategory(incoming())
@@ -979,7 +992,7 @@ service cloud.firestore {
 
     match /items/{itemId} {
       allow get: if isValidId(itemId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.status in ['active', 'inactive'];
+      allow list: if isActiveUser();
       allow create: if isValidId(itemId)
         && isWarehouseStaff()
         && isValidItem(incoming())
@@ -1004,7 +1017,7 @@ service cloud.firestore {
 
     match /item_units/{unitId} {
       allow get: if isValidId(unitId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.item_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(unitId)
         && isWarehouseStaff()
         && isValidItemUnit(incoming())
@@ -1024,7 +1037,7 @@ service cloud.firestore {
     // 5. Inventory Balances, Batches & Immutable Movements
     match /inventory_balances/{balanceId} {
       allow get: if isValidId(balanceId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(balanceId)
         && (isWarehouseStaff() || isApproverOrManager())
         && isValidInventoryBalance(incoming())
@@ -1045,7 +1058,7 @@ service cloud.firestore {
 
     match /inventory_batches/{batchId} {
       allow get: if isValidId(batchId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(batchId)
         && (isWarehouseStaff() || isApproverOrManager())
         && isValidInventoryBatch(incoming())
@@ -1068,7 +1081,7 @@ service cloud.firestore {
 
     match /stock_movements/{movementId} {
       allow get: if isValidId(movementId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(movementId)
         && (isWarehouseStaff() || isApproverOrManager())
         && isValidStockMovement(incoming())
@@ -1083,7 +1096,7 @@ service cloud.firestore {
     // 6. Stock Receiving & Line Items
     match /stock_receipts/{receiptId} {
       allow get: if isValidId(receiptId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(receiptId)
         && isWarehouseStaff()
         && isValidStockReceipt(incoming())
@@ -1135,7 +1148,7 @@ service cloud.firestore {
 
     match /stock_receipt_items/{lineId} {
       allow get: if isValidId(lineId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.receipt_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(lineId)
         && isWarehouseStaff()
         && isValidStockReceiptItem(incoming())
@@ -1159,7 +1172,7 @@ service cloud.firestore {
     // 7. Issue Requests, Lines & Reservations
     match /issue_requests/{requestId} {
       allow get: if isValidId(requestId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(requestId)
         && (isWarehouseStaff() || currentRole() == 'department_user')
         && isValidIssueRequest(incoming())
@@ -1203,7 +1216,7 @@ service cloud.firestore {
 
     match /issue_request_items/{lineId} {
       allow get: if isValidId(lineId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.request_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(lineId)
         && (isWarehouseStaff() || currentRole() == 'department_user')
         && isValidIssueRequestItem(incoming())
@@ -1231,7 +1244,7 @@ service cloud.firestore {
 
     match /stock_reservations/{reservationId} {
       allow get: if isValidId(reservationId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.request_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(reservationId)
         && isWarehouseStaff()
         && isValidStockReservation(incoming())
@@ -1252,7 +1265,7 @@ service cloud.firestore {
     // 8. Stock Issues (Immutable once Posted)
     match /stock_issues/{issueId} {
       allow get: if isValidId(issueId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(issueId)
         && isWarehouseStaff()
         && isValidStockIssue(incoming())
@@ -1289,7 +1302,7 @@ service cloud.firestore {
 
     match /stock_issue_items/{lineId} {
       allow get: if isValidId(lineId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.issue_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(lineId)
         && isWarehouseStaff()
         && isValidStockIssueItem(incoming())
@@ -1306,7 +1319,7 @@ service cloud.firestore {
     // 9. Department Stock Returns
     match /stock_returns/{returnId} {
       allow get: if isValidId(returnId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(returnId)
         && (isWarehouseStaff() || currentRole() == 'department_user')
         && isValidStockReturn(incoming())
@@ -1335,7 +1348,7 @@ service cloud.firestore {
 
     match /stock_return_items/{lineId} {
       allow get: if isValidId(lineId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.return_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(lineId)
         && (isWarehouseStaff() || currentRole() == 'department_user')
         && isValidStockReturnItem(incoming())
@@ -1358,7 +1371,7 @@ service cloud.firestore {
     // 10. Physical Inventory Counts & Stock Adjustments
     match /inventory_counts/{countId} {
       allow get: if isValidId(countId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(countId)
         && isWarehouseStaff()
         && isValidInventoryCount(incoming())
@@ -1395,7 +1408,7 @@ service cloud.firestore {
 
     match /inventory_count_items/{lineId} {
       allow get: if isValidId(lineId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.count_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(lineId)
         && isWarehouseStaff()
         && isValidInventoryCountItem(incoming())
@@ -1416,7 +1429,7 @@ service cloud.firestore {
 
     match /stock_adjustments/{adjustmentId} {
       allow get: if isValidId(adjustmentId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(adjustmentId)
         && (isWarehouseStaff() || isApproverOrManager())
         && isValidStockAdjustment(incoming())
@@ -1453,7 +1466,7 @@ service cloud.firestore {
     // 11. Equipment Assets, Movements & Maintenance
     match /assets/{assetId} {
       allow get: if isValidId(assetId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.asset_code is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(assetId)
         && isWarehouseStaff()
         && isValidAsset(incoming())
@@ -1477,7 +1490,7 @@ service cloud.firestore {
 
     match /asset_movements/{movementId} {
       allow get: if isValidId(movementId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.asset_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(movementId)
         && isWarehouseStaff()
         && isValidAssetMovement(incoming())
@@ -1490,7 +1503,7 @@ service cloud.firestore {
 
     match /asset_maintenance/{maintenanceId} {
       allow get: if isValidId(maintenanceId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.asset_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(maintenanceId)
         && (isWarehouseStaff() || currentRole() == 'department_user')
         && isValidAssetMaintenance(incoming())
@@ -1513,7 +1526,7 @@ service cloud.firestore {
     // 12. Immutable Approval History & Audit Logs
     match /approval_history/{recordId} {
       allow get: if isValidId(recordId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.document_type is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(recordId)
         && (isApproverOrManager() || isWarehouseStaff())
         && isValidApprovalHistory(incoming())
@@ -1525,7 +1538,7 @@ service cloud.firestore {
 
     match /audit_logs/{logId} {
       allow get: if isValidId(logId) && isPrivilegedUserReader();
-      allow list: if isPrivilegedUserReader() && resource.data.action is string;
+      allow list: if isPrivilegedUserReader();
       allow create: if isValidId(logId)
         && (isActiveUser() || isBootstrappedAdminEmail())
         && isValidAuditLog(incoming())
@@ -1538,7 +1551,7 @@ service cloud.firestore {
     // 13. Excel & PDF Import History
     match /import_batches/{batchId} {
       allow get: if isValidId(batchId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.import_type is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(batchId)
         && isWarehouseStaff()
         && isValidImportBatch(incoming())
@@ -1555,7 +1568,7 @@ service cloud.firestore {
 
     match /pdf_import_batches/{batchId} {
       allow get: if isValidId(batchId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(batchId)
         && isWarehouseStaff()
         && isValidPdfImportBatch(incoming())
@@ -1579,7 +1592,7 @@ service cloud.firestore {
 
     match /pdf_import_rows/{rowId} {
       allow get: if isValidId(rowId) && isActiveUser();
-      allow list: if isActiveUser() && resource.data.batch_id is string;
+      allow list: if isActiveUser();
       allow create: if isValidId(rowId)
         && isWarehouseStaff()
         && isValidPdfImportRow(incoming())
@@ -1611,7 +1624,7 @@ service cloud.firestore {
 
       match /chunks/{chunkId} {
         allow get: if isValidId(fileId) && isValidId(chunkId) && isActiveUser();
-        allow list: if isValidId(fileId) && isActiveUser() && resource.data.index >= 0;
+        allow list: if isValidId(fileId) && isActiveUser();
         allow create: if isValidId(fileId)
           && isValidId(chunkId)
           && (isWarehouseStaff() || currentRole() == 'department_user' || currentRole() == 'approver')

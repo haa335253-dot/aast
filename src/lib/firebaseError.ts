@@ -104,18 +104,8 @@ export function formatFirebaseError(
     combined.includes('password_login_disabled')
   ) {
     return lang === 'ar'
-      ? 'طريقة تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّلة في Firebase Console (Authentication ← Sign-in method ← Email/Password ← Enable). يمكنك تسجيل الدخول الآن عبر حساب Google أو تفعيلها من Firebase Console.'
-      : 'Email/Password sign-in is not enabled in Firebase Console (Authentication → Sign-in method → Email/Password → Enable). Sign in with Google now or enable Email/Password in Firebase Console.';
-  }
-  if (info.code === 'auth/popup-closed-by-user') {
-    return lang === 'ar'
-      ? 'تم إغلاق نافذة تسجيل الدخول عبر Google قبل إتمام العملية.'
-      : 'Google sign-in popup was closed before completing authentication.';
-  }
-  if (info.code === 'auth/popup-blocked') {
-    return lang === 'ar'
-      ? 'قام المتصفح بحظر نافذة Google المنبثقة. يرجى السماح بالنوافذ المنبثقة لهذا الموقع.'
-      : 'Sign-in popup was blocked by the browser. Please allow popups for this site.';
+      ? 'طريقة تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّلة في Firebase Console (Authentication ← Sign-in method ← Email/Password ← Enable).'
+      : 'Email/Password sign-in is not enabled in Firebase Console (Authentication → Sign-in method → Email/Password → Enable).';
   }
   if (info.code === 'auth/too-many-requests') {
     return lang === 'ar'
@@ -229,7 +219,7 @@ export function classifyFirebaseError(err: unknown): FirebaseErrorCategory {
   if (info.code === 'resource-exhausted' || combined.includes('resource-exhausted') || combined.includes('quota')) {
     return 'quota';
   }
-  if (info.code.startsWith('auth/') || combined.includes('email_verified') || combined.includes('unauthenticated')) {
+  if (info.code.startsWith('auth/') || combined.includes('unauthenticated')) {
     return 'auth';
   }
   if (

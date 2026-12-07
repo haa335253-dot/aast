@@ -33,12 +33,14 @@ test('firestore.rules covers every collection path defined in firebase-blueprint
 });
 
 test('Dirty Dozen security invariants are explicitly enforced in firestore.rules', () => {
-  // 1 & 2. Strict verified active user + exact bootstrapped admin email check
-  assert.match(rulesText, /function isVerifiedUser\(\)[\s\S]*request\.auth\.token\.email_verified == true/);
-  assert.match(rulesText, /function isBootstrappedAdminEmail\(\)[\s\S]*haa335253@gmail\.com/);
+  // 1 & 2. Authenticated active user, Custom Claim superAdmin, and protected primary owner email
+  assert.match(rulesText, /function isActiveUser\(\)[\s\S]*isSignedIn\(\) && hasProfile\(\) && currentProfile\(\)\.is_active == true/);
+  assert.match(rulesText, /function hasSuperAdminClaim\(\)[\s\S]*request\.auth\.token\.superAdmin == true/);
+  assert.match(rulesText, /function isPrimaryOwnerEmail\(\)[\s\S]*amgadshazly1@gmail\.com/);
 
-  // 3. Privilege escalation prevention on user_profiles (only super_admin updates role/is_active)
+  // 3. Privilege escalation prevention on user_profiles (only super_admin updates role/is_active; primary owner locked)
   assert.match(rulesText, /match \/user_profiles\/\{userId\}[\s\S]*allow update:[\s\S]*isSuperAdmin\(\)/);
+  assert.match(rulesText, /existing\(\)\.email\.lower\(\) != 'amgadshazly1@gmail\.com'/);
 
   // 4. Schema keys().hasAll(...) and keys().hasOnly(...) on all entities (blocking ghost fields)
   assert.ok((rulesText.match(/\.keys\(\)\.hasOnly\(/g) || []).length >= 25);
@@ -85,4 +87,56 @@ test('Dirty Dozen security invariants are explicitly enforced in firestore.rules
 test('no insecure permissive allow patterns exist anywhere in firestore.rules', () => {
   assert.equal(/allow\s+read,\s*write\s*:\s*if\s+true\s*;/.test(rulesText), false);
   assert.equal(/allow\s+(read|write|get|list|create|update|delete)\s*:\s*if\s+request\.auth\s*!=\s*null\s*;/.test(rulesText), false);
+});
+
+test('operational ERP collection list rules do not reject unbounded/ordered client queries with resource.data checks', () => {
+  const operationalCollections = [
+    'hospital_settings',
+    'warehouses',
+    'storage_locations',
+    'departments',
+    'suppliers',
+    'item_categories',
+    'items',
+    'item_units',
+    'inventory_balances',
+    'inventory_batches',
+    'stock_movements',
+    'stock_receipts',
+    'stock_receipt_items',
+    'issue_requests',
+    'issue_request_items',
+    'stock_reservations',
+    'stock_issues',
+    'stock_issue_items',
+    'stock_returns',
+    'stock_return_items',
+    'inventory_counts',
+    'inventory_count_items',
+    'stock_adjustments',
+    'assets',
+    'asset_movements',
+    'asset_maintenance',
+    'approval_history',
+    'audit_logs',
+    'import_batches',
+    'pdf_import_batches',
+    'pdf_import_rows',
+  ];
+
+  for (const col of operationalCollections) {
+    const blockMatch = rulesText.match(new RegExp(`match \\/${col}\\/\\{[a-zA-Z]+\\}\\s*\\{[\\s\\S]*?allow list:\\s*([^;]+);`));
+    assert.ok(blockMatch, `Expected allow list rule for ${col}`);
+    assert.equal(
+      blockMatch[1].includes('resource.data'),
+      false,
+      `Operational collection ${col} allow list must not require un-queried resource.data predicates: ${blockMatch[1]}`
+    );
+  }
+
+  assert.match(
+    rulesText,
+    /function isPrimaryOwnerEmail\(\)[\s\S]*request\.auth\.token\.email\.lower\(\) == 'amgadshazly1@gmail\.com'/
+  );
+  assert.equal(rulesText.includes('email_verified'), false);
 });

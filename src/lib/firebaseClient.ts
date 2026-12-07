@@ -1,9 +1,7 @@
 import { initializeApp, getApps, deleteApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signOut,
   type Auth,
@@ -68,9 +66,6 @@ export const firebaseAuth: Auth = getAuth(firebaseApp);
 export const db: Firestore = firebaseConfig.firestoreDatabaseId
   ? getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId)
   : getFirestore(firebaseApp);
-
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -148,9 +143,8 @@ export async function testConnection(): Promise<ConnectionCheckResult> {
 void testConnection();
 
 /**
- * Provisions a new Firebase Auth user via a secondary FirebaseApp instance so the
+ * Provisions a new Firebase Auth Email/Password user via a secondary FirebaseApp instance so the
  * currently signed-in Super Admin session on the primary app is never disturbed.
- * Sends a verification email because Firestore Security Rules enforce email_verified == true.
  */
 export async function provisionAuthUserWithSecondaryApp(
   email: string,
@@ -161,11 +155,6 @@ export async function provisionAuthUserWithSecondaryApp(
   const secondaryAuth = getAuth(secondaryApp);
   try {
     const cred = await createUserWithEmailAndPassword(secondaryAuth, email.trim(), password);
-    try {
-      await sendEmailVerification(cred.user);
-    } catch (verifyErr) {
-      console.warn('[provisionAuthUser] Failed to send verification email:', verifyErr);
-    }
     const result = {
       uid: cred.user.uid,
       email: cred.user.email || email.trim(),

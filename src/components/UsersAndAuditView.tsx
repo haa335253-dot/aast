@@ -190,8 +190,8 @@ export function UsersAndAuditView({
         onNotify(
           'success',
           isAr
-            ? 'تم إنشاء المستخدم وإرسال رسالة تأكيد البريد الإلكتروني عبر Firebase Auth'
-            : 'User created and email verification sent via Firebase Auth'
+            ? 'تم إنشاء المستخدم بنجاح ويمكنه تسجيل الدخول مباشرة بالبريد الإلكتروني وكلمة المرور'
+            : 'User created successfully and can sign in immediately with email & password'
         );
       }
       setIsDirty(false);
@@ -213,6 +213,15 @@ export function UsersAndAuditView({
         isAr
           ? 'لا يمكنك إيقاف حساب مدير النظام الخاص بك أثناء تسجيل الدخول'
           : 'Cannot deactivate your own active Super Admin account'
+      );
+      return;
+    }
+    if (u.email.trim().toLowerCase() === 'amgadshazly1@gmail.com' && u.is_active) {
+      onNotify(
+        'error',
+        isAr
+          ? 'لا يمكن تعطيل حساب Super Admin الرئيسي للنظام'
+          : 'The primary Super Admin account cannot be deactivated'
       );
       return;
     }
@@ -630,8 +639,8 @@ export function UsersAndAuditView({
                   </div>
                   <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                     {isAr
-                      ? 'سيقوم النظام بإرسال رابط تأكيد البريد الإلكتروني تلقائيًا إلى المستخدم عند الإنشاء لتفعيل الحساب.'
-                      : 'Firebase Auth will automatically send a verification email to the user before their first session is unlocked.'}
+                      ? 'سيتمكن المستخدم من تسجيل الدخول مباشرة بالبريد الإلكتروني وكلمة المرور دون انتظار رسالة تأكيد.'
+                      : 'The user will be able to sign in immediately using email and password without email verification.'}
                   </p>
                 </>
               )}
@@ -670,8 +679,9 @@ export function UsersAndAuditView({
                   </label>
                   <select
                     value={role}
+                    disabled={editingUser?.email.trim().toLowerCase() === 'amgadshazly1@gmail.com'}
                     onChange={(e) => setRole(e.target.value as UserRole)}
-                    className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300 bg-white"
+                    className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300 bg-white disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     {ROLES.map((r) => (
                       <option key={r} value={r}>
@@ -680,7 +690,11 @@ export function UsersAndAuditView({
                     ))}
                   </select>
                   <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    {ROLE_DESCRIPTIONS[role][lang]}
+                    {editingUser?.email.trim().toLowerCase() === 'amgadshazly1@gmail.com'
+                      ? isAr
+                        ? 'دور Super Admin الرئيسي ثابت ولا يمكن تعديله.'
+                        : 'Primary Super Admin role is locked and cannot be changed.'
+                      : ROLE_DESCRIPTIONS[role][lang]}
                   </p>
                 </div>
                 <div>
