@@ -59,8 +59,16 @@ export function formatFirebaseError(
   const info = extractFirebaseErrorDetails(err);
   const combined = `${info.code} ${info.message} ${info.path ?? ''}`.toLowerCase();
 
-  if (typeof console !== 'undefined' && typeof console.error === 'function') {
-    console.error('[FirebaseError]', {
+  const isHandledAuthError =
+    info.code.startsWith('auth/') ||
+    combined.includes('password_login_disabled') ||
+    combined.includes('operation-not-allowed');
+
+  if (typeof console !== 'undefined') {
+    const logFn = isHandledAuthError
+      ? console.warn?.bind(console)
+      : console.error?.bind(console);
+    logFn?.('[FirebaseError]', {
       code: info.code || undefined,
       message: info.message || undefined,
       path: info.path || undefined,
@@ -89,10 +97,15 @@ export function formatFirebaseError(
       ? 'كلمة المرور ضعيفة جداً (يجب أن لا تقل عن 6 أحرف، ويفضل 8+).'
       : 'Password is too weak (must be at least 6 characters; 8+ recommended).';
   }
-  if (info.code === 'auth/operation-not-allowed') {
+  if (
+    info.code === 'auth/operation-not-allowed' ||
+    info.code === 'auth/admin-restricted-operation' ||
+    combined.includes('operation-not-allowed') ||
+    combined.includes('password_login_disabled')
+  ) {
     return lang === 'ar'
-      ? 'طريقة تسجيل الدخول غير مفعّلة في إعدادات Firebase Console (Authentication -> Sign-in method).'
-      : 'This sign-in provider is not enabled yet in Firebase Console (Authentication -> Sign-in method).';
+      ? 'طريقة تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّلة في Firebase Console (Authentication ← Sign-in method ← Email/Password ← Enable). يمكنك تسجيل الدخول الآن عبر حساب Google أو تفعيلها من Firebase Console.'
+      : 'Email/Password sign-in is not enabled in Firebase Console (Authentication → Sign-in method → Email/Password → Enable). Sign in with Google now or enable Email/Password in Firebase Console.';
   }
   if (info.code === 'auth/popup-closed-by-user') {
     return lang === 'ar'

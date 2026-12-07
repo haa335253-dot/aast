@@ -42,6 +42,18 @@ test('formatFirebaseError translates business invariants and Firebase codes into
 
   const quotaErr = formatFirebaseError({ code: 'resource-exhausted', message: 'Quota exceeded' }, 'en');
   assert.ok(quotaErr.includes('resource-exhausted'));
+
+  const opNotAllowedAr = formatFirebaseError(
+    { code: 'auth/operation-not-allowed', message: 'Firebase: Error (auth/operation-not-allowed).' },
+    'ar'
+  );
+  assert.ok(opNotAllowedAr.includes('Email/Password'));
+
+  const pwdDisabledEn = formatFirebaseError(
+    new Error('PASSWORD_LOGIN_DISABLED'),
+    'en'
+  );
+  assert.ok(pwdDisabledEn.includes('Email/Password sign-in is not enabled'));
 });
 
 test('validateFirebaseClientConfig rejects missing required Firebase keys', () => {

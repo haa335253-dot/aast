@@ -22,10 +22,11 @@ import {
 import type { Language } from '../lib/i18n';
 import {
   firebaseAuth,
+  firebaseConfig,
   googleProvider,
   sendFirebasePasswordReset,
 } from '../lib/firebaseClient';
-import { formatFirebaseError } from '../lib/firebaseError';
+import { extractFirebaseErrorDetails, formatFirebaseError } from '../lib/firebaseError';
 
 interface AuthAndSetupViewProps {
   lang: Language;
@@ -64,9 +65,11 @@ export function AuthAndSetupView({
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyFeedback, setVerifyFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [providerDisabledHint, setProviderDisabledHint] = useState(false);
 
   const handleRetryConnection = async () => {
     setErrorMsg('');
+    setProviderDisabledHint(false);
     setRetrying(true);
     try {
       await onRetryInit();
@@ -77,6 +80,7 @@ export function AuthAndSetupView({
 
   const handleGoogleLogin = async () => {
     setErrorMsg('');
+    setProviderDisabledHint(false);
     setGoogleSubmitting(true);
     try {
       await signInWithPopup(firebaseAuth, googleProvider);
@@ -91,6 +95,7 @@ export function AuthAndSetupView({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setProviderDisabledHint(false);
     setResetSent(false);
     if (!firebaseReady) {
       setErrorMsg(
@@ -114,6 +119,14 @@ export function AuthAndSetupView({
         await onSignedIn();
       }
     } catch (err) {
+      const details = extractFirebaseErrorDetails(err);
+      if (
+        details.code === 'auth/operation-not-allowed' ||
+        details.message.toLowerCase().includes('operation-not-allowed') ||
+        details.message.toLowerCase().includes('password_login_disabled')
+      ) {
+        setProviderDisabledHint(true);
+      }
       setErrorMsg(formatFirebaseError(err, lang));
     } finally {
       setSubmitting(false);
@@ -387,7 +400,22 @@ export function AuthAndSetupView({
               {displayedError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{displayedError}</span>
+                  <div className="space-y-1.5 min-w-0">
+                    <p>{displayedError}</p>
+                    {providerDisabledHint && firebaseConfig.projectId && (
+                      <p className="text-xs text-red-700 break-all font-mono-tabular">
+                        {isAr ? 'رابط التفعيل المباشر: ' : 'Firebase Console: '}
+                        <a
+                          href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline font-semibold"
+                        >
+                          {`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
+                        </a>
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
 
