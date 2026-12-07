@@ -1,0 +1,199 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-ar: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-en: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --erp-navy: #0F3D5E;
+    --erp-navy-hover: #0B2D46;
+    --erp-royal: #1E56A0;
+    --erp-canvas: #F8FAFC;
+    --erp-surface: #FFFFFF;
+    --erp-surface-subtle: #F1F5F9;
+    --erp-border: #E2E8F0;
+    --erp-tint: #EFF6FF;
+    --erp-success: #0D9488;
+    --erp-warning: #D97706;
+    --erp-danger: #DC2626;
+  }
+
+  html[dir="rtl"] body {
+    font-family: var(--font-ar);
+  }
+
+  html[dir="ltr"] body {
+    font-family: var(--font-en);
+  }
+
+  body {
+    background-color: var(--erp-canvas);
+    color: #0F172A;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Consistent keyboard accessibility focus indicator */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #1E56A0;
+    outline-offset: 2px;
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle institutional scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #F1F5F9;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@page portrait-a4 {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@page landscape-a4 {
+  size: A4 landscape;
+  margin: 10mm 12mm;
+}
+
+.official-print-sheet {
+  direction: rtl;
+  font-family: var(--font-ar);
+  background: #ffffff;
+  color: #0f172a;
+  position: relative;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.official-print-sheet--portrait {
+  max-width: 210mm;
+}
+
+.official-print-sheet--landscape {
+  max-width: 297mm;
+}
+
+.official-print-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.official-print-table thead {
+  display: table-header-group;
+}
+
+.official-print-table tfoot {
+  display: table-footer-group;
+}
+
+.official-print-table tr,
+.signature-blocks-row,
+.avoid-page-break {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* When an official A4 portal document is active, isolate it completely from #root scroll/modal containers */
+  body:has(#official-print-root > *) #root {
+    display: none !important;
+  }
+
+  #official-print-root,
+  .official-print-backdrop,
+  .official-print-shell {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .official-print-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .official-print-sheet--portrait {
+    page: portrait-a4;
+  }
+
+  .official-print-sheet--landscape {
+    page: landscape-a4;
+  }
+
+  .print-container {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+}
