@@ -1,4 +1,3 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AssetMovement,
   InventoryCount,
@@ -32,7 +31,6 @@ import { OfficialDocumentHeader } from './OfficialDocumentHeader';
 import { OfficialPrintLayout, type SignatureBoxConfig } from './OfficialPrintLayout';
 
 export interface UnifiedOfficialDocumentModalProps {
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   hospitalLogoDataUrl?: string | null;
   onNotify: (type: 'success' | 'error' | 'warning', message: string) => void;
@@ -52,7 +50,6 @@ function nowPrintTimestamp(): string {
 }
 
 export function UnifiedOfficialDocumentModal({
-  supabase,
   userProfile,
   hospitalLogoDataUrl,
   onNotify,
@@ -580,7 +577,7 @@ export function UnifiedOfficialDocumentModal({
   });
 
   const handlePrint = async () => {
-    await recordPrintAuditEvent(supabase, userProfile, {
+    await recordPrintAuditEvent(userProfile, {
       mode: resolved.spec.isDraft ? 'print' : 'reprint',
       docCategory: resolved.docCategory,
       documentId: resolved.documentId,
@@ -593,7 +590,7 @@ export function UnifiedOfficialDocumentModal({
   const handleExportPdf = async () => {
     try {
       const filename = await exportOfficialPdf(resolved.spec);
-      await recordPrintAuditEvent(supabase, userProfile, {
+      await recordPrintAuditEvent(userProfile, {
         mode: 'pdf',
         docCategory: resolved.docCategory,
         documentId: resolved.documentId,

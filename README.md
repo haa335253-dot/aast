@@ -1,94 +1,63 @@
 # AAST Hospital Inventory Management System (AHIMS)
 **نظام إدارة مخازن مستشفى الأكاديمية العربية للعلوم والتكنولوجيا والنقل البحري**
 
-Production-ready bilingual (Arabic RTL / English LTR) hospital inventory, asset custody, FEFO batch tracking, PDF/Excel import, and official A4 document printing ERP powered by React, TypeScript, Vite, Tailwind CSS, and Supabase (PostgreSQL, Auth, Storage, RLS).
+Production-ready bilingual (Arabic RTL / English LTR) hospital inventory, asset custody, FEFO batch tracking, PDF/Excel import, and official A4 document printing ERP powered by React, TypeScript, Vite, Tailwind CSS, Firebase Authentication, and Cloud Firestore.
 
 ---
 
 ## 1. Architecture & Security Model
 
-- **Frontend (Browser / Vite SPA)**: Connects directly to Supabase using **only** the public variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Row Level Security (RLS) and PostgreSQL RPC functions enforce all permissions, FEFO issuing, inventory balance updates, and audit logging.
-- **Server-Side Privileged Operations (`/api/users/*` on Vercel Serverless & `supabase/functions/admin-users`)**: User creation, account suspension/activation, and password resets use `SUPABASE_SERVICE_ROLE_KEY` exclusively on the server—never bundled into or sent to the browser.
-- **Database Schema & Migrations (`supabase/migrations/*` + `supabase/setup.sql`)**: Schema setup is **one-time, idempotent, and non-destructive**. Running `supabase/setup.sql` preserves all existing tables and operational data.
+- **Frontend (Browser / Vite SPA)**: Connects directly to Firebase (`firebase-applet-config.json`) using Firebase Authentication and Cloud Firestore.
+- **Database Security & Integrity (`firestore.rules`)**: Zero-trust default-deny Cloud Firestore security rules enforce RBAC (`super_admin`, `warehouse_manager`, `storekeeper`, `approver`, `department_user`, `auditor`), verified email sessions, anti-self-approval on adjustments and stock counts, immutable ledger entries (`stock_movements`, `approval_history`, `audit_logs`), atomic uniqueness locks (`uniqueness_locks`), and monotonic sequence counters (`system_counters`).
+- **Private Attachments (Spark-Compatible)**: Uploaded receipts, return inspection photos, asset attachments, and imported PDFs are persisted in chunked Firestore documents (`stored_files/{id}/chunks/*`) with strict size and permission validation.
 
 ---
 
-## 2. Supabase Setup (One-Time Before Deployment)
+## 2. Firebase Console Setup (One-Time Checklist)
 
-### Step A: Collect Your Supabase Keys
-1. Open your project in the [Supabase Dashboard](https://supabase.com/dashboard).
-2. Go to **Project Settings → API** (or **Connect**).
-3. Copy:
-   - **Project URL** → `VITE_SUPABASE_URL`
-   - **anon / public key** (or `sb_publishable_...`) → `VITE_SUPABASE_ANON_KEY`
-   - **service_role secret key** → `SUPABASE_SERVICE_ROLE_KEY` *(server-only, used for Vercel `/api/users/*` admin endpoints)*
+1. Open [Firebase Console](https://console.firebase.google.com/) for project **`gen-lang-client-0699411326`**.
+2. Go to **Authentication → Sign-in method** and ensure **both** providers are enabled:
+   - **Google** (for one-click hospital staff Google sign-in and super-admin bootstrap).
+   - **Email/Password** (required so staff accounts created in **Users & Audit** can sign in via email + password and reset passwords).
+3. Ensure `firestore.rules` is deployed to Firestore database **`ai-studio-aasthospitalinve-ab2c504c-f3bc-4b62-a19f-7467d636ade9`**.
+4. Sign in with the primary Super Admin Google account (`haa335253@gmail.com`): the first sign-in automatically bootstraps `user_profiles/{uid}`, Central Warehouse (`wh_central`), `hospital_settings`, and the 7 default system item categories.
 
-> **Security Warning:** Never place `SUPABASE_SERVICE_ROLE_KEY` in any `VITE_*` variable.
+---
 
-### Step B: Initialize or Update Database Tables Safely (Idempotent)
-Choose **one** of the following safe methods:
+## 3. Migrating Historical Data from Supabase to Firestore
 
-**Option 1 — Supabase SQL Editor (Recommended, zero CLI needed):**
-1. Open **SQL Editor** in your Supabase Dashboard.
-2. Copy the entire contents of `supabase/setup.sql` and click **Run**.
-   - This safely creates/updates all tables, indexes, RPC functions, storage bucket (`receipt-attachments`), and RLS policies without deleting or overwriting existing records.
+Use `/scripts/migrate-supabase-to-firestore.mjs` (zero extra dependencies, Node 20+) to export and import all operational tables, recalculate deterministic balance/batch IDs, populate `uniqueness_locks`, and seed `system_counters`:
 
-**Option 2 — One-Time CLI Command:**
 ```bash
-SUPABASE_DB_URL="postgresql://postgres:YOUR_PASSWORD@db.YOUR_PROJECT_REF.supabase.co:5432/postgres" npm run db:setup
+# Dry-run validation against a Supabase JSON export directory
+node scripts/migrate-supabase-to-firestore.mjs --input-dir ./supabase-export --dry-run
+
+# Live migration directly from Supabase REST API using a Google Service Account key
+node scripts/migrate-supabase-to-firestore.mjs \
+  --supabase-url https://YOUR_PROJECT_REF.supabase.co \
+  --supabase-key YOUR_SUPABASE_SERVICE_ROLE_KEY \
+  --service-account ./service-account.json
 ```
 
-### Step C: Ensure Your First Super Admin User Exists
-If this is a **brand-new** Supabase project with zero users yet:
-1. In **Supabase Dashboard → Authentication → Users**, click **Add user → Create new user** with email + strong password (check **Auto Confirm User**).
-2. Copy the new user's **UUID**, then run in **SQL Editor**:
-```sql
-INSERT INTO public.user_profiles (
-  id, email, full_name_ar, full_name_en, role, is_active
-) VALUES (
-  'PASTE_AUTH_USER_UUID_HERE',
-  'admin@hospital.aast.edu',
-  'مدير النظام الرئيسي',
-  'System Super Admin',
-  'super_admin',
-  true
-)
-ON CONFLICT (id) DO UPDATE
-SET role = 'super_admin', is_active = true;
-```
+> **User UIDs Note**: Preserve existing user UIDs via `firebase auth:import`, or pass `--uid-map ./uid-map.json` to map legacy Supabase `auth.users` UUIDs to each user's Firebase Auth UID.
 
 ---
 
-## 3. Deploying from GitHub to Vercel
+## 4. Deploying from GitHub to Vercel
 
-1. **Push the repository to GitHub** (`.env*` files are automatically excluded by `.gitignore`; only `.env.example` is tracked).
+1. Push the repository to GitHub (`.env*` files are excluded by `.gitignore`; `firebase-applet-config.json` contains only public Firebase client identifiers).
 2. Open [Vercel](https://vercel.com/) → **Add New… → Project** and import your GitHub repository.
-3. Verify build settings (auto-configured via `vercel.json`):
+3. `vercel.json` automatically configures:
    - **Framework Preset:** `Vite`
-   - **Build Command:** `npm run build`
+   - **Build Command:** `vite build`
    - **Output Directory:** `dist`
-4. Open **Project Settings → Environment Variables** and add:
-   | Name | Value | Scope |
-   | --- | --- | --- |
-   | `VITE_SUPABASE_URL` | `https://YOUR_PROJECT_REF.supabase.co` | Production, Preview, Development |
-   | `VITE_SUPABASE_ANON_KEY` | Your Supabase `anon` public key | Production, Preview, Development |
-   | `SUPABASE_SERVICE_ROLE_KEY` | Your Supabase `service_role` secret key | Production, Preview, Development |
-5. Click **Deploy** (or **Redeploy** after adding variables so Vite embeds `VITE_SUPABASE_*` into the build).
-
-### Optional: Supabase Edge Function Fallback for Admin User Management
-If deploying without Node serverless functions, deploy `supabase/functions/admin-users/index.ts` via Supabase CLI:
-```bash
-supabase functions deploy admin-users
-```
+4. Deploy directly—no Supabase environment variables are required.
 
 ---
 
-## 4. Local Development
+## 5. Local Development & Verification
 
 ```bash
-cp .env.example .env.local
-# Fill in VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY in .env.local
-
 npm install
 npm run dev
 ```
@@ -97,7 +66,8 @@ Open `http://localhost:3000`.
 
 ### Verification Commands
 ```bash
-npm run test    # Unit tests (business logic, Supabase error classification, config validation)
-npm run lint    # TypeScript type-checking (tsc --noEmit)
-npm run build   # Production Vite build (dist/)
+npm run test             # Pure unit tests (ledger logic, deterministic IDs, Firebase errors)
+npx eslint firestore.rules
+npm run lint             # TypeScript type-checking (tsc --noEmit)
+npm run build            # Production Vite build (dist/)
 ```

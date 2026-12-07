@@ -15,7 +15,6 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Asset,
   AssetCondition,
@@ -42,7 +41,12 @@ import { hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
 import { classifyMaintenanceDue } from '../lib/inventoryRules';
 import { uploadPrivateAttachment } from '../lib/attachments';
-import { recordAuditLog } from '../lib/auditService';
+import {
+  recordAssetMovement,
+  saveAsset,
+  saveAssetMaintenance,
+} from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { BarcodeLabelModal, BarcodeScannerModal } from './BarcodeTools';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
@@ -53,7 +57,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface EquipmentAssetsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   departments: Department[];
   users: UserProfile[];
@@ -68,7 +71,6 @@ interface EquipmentAssetsViewProps {
 
 export function EquipmentAssetsView({
   lang,
-  supabase,
   userProfile,
   departments,
   users,
@@ -256,12 +258,12 @@ export function EquipmentAssetsView({
     if (!file) return;
     setAssetUploading(true);
     try {
-      const att = await uploadPrivateAttachment(supabase, file, 'assets');
+      const att = await uploadPrivateAttachment(file, 'assets');
       setAssetAttachments((prev) => [...prev, att]);
       setAssetModalDirty(true);
       onNotify('success', isAr ? 'تم رفع المرفق' : 'Attachment uploaded');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Upload failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل رفع المرفق', en: 'Upload failed' }));
     } finally {
       setAssetUploading(false);
       e.target.value = '';
@@ -281,73 +283,32 @@ export function EquipmentAssetsView({
 
     setAssetSaving(true);
     try {
-      let finalCode = assetCode.trim().toUpperCase();
-      if (!finalCode) {
-        const { data: genCode, error: codeErr } = await supabase.rpc('generate_asset_code');
-        if (codeErr) throw codeErr;
-        finalCode = String(genCode);
-      }
-      const finalBarcode = assetBarcode.trim() || finalCode;
-
-      const payload = {
-        asset_code: finalCode,
-        barcode: finalBarcode,
+      const requestedCode = assetCode.trim().toUpperCase();
+      const res = await saveAsset(userProfile, {
+        id: editingAsset?.id,
+        asset_code: requestedCode,
         name_ar: assetNameAr.trim(),
         name_en: assetNameEn.trim(),
         category: assetCategory.trim(),
         manufacturer: assetManufacturer.trim(),
         model: assetModel.trim(),
         serial_number: assetSerial.trim(),
+        barcode: assetBarcode.trim() || requestedCode,
         purchase_receiving_ref: assetReceivingRef.trim(),
         receiving_date: assetReceivingDate || null,
+        department_id: editingAsset?.department_id ?? null,
         current_location: assetLocation.trim(),
+        custodian_name: editingAsset?.custodian_name ?? '',
+        custodian_user_id: editingAsset?.custodian_user_id ?? null,
         condition: assetCondition,
+        status: editingAsset?.status ?? 'in_stock',
         warranty_expiry: assetWarranty || null,
         next_maintenance_date: assetNextMaint || null,
-        notes: assetNotes.trim(),
         attachments: assetAttachments,
-      };
+        notes: assetNotes.trim(),
+      });
 
-      if (editingAsset) {
-        const { error } = await supabase.from('assets').update(payload).eq('id', editingAsset.id);
-        if (error) throw error;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'UPDATE_ASSET',
-          documentType: 'asset',
-          documentId: editingAsset.id,
-          documentNumber: finalCode,
-          newValues: payload,
-          details: `Updated asset ${finalCode}`,
-        });
-      } else {
-        const { data: inserted, error } = await supabase
-          .from('assets')
-          .insert({ ...payload, status: 'in_stock' })
-          .select()
-          .single();
-        if (error) throw error;
-
-        const { data: movNum } = await supabase.rpc('generate_asset_movement_number');
-        await supabase.from('asset_movements').insert({
-          movement_number: String(movNum || `AMV-${Date.now()}`),
-          asset_id: inserted.id,
-          movement_type: 'register',
-          to_location: assetLocation.trim(),
-          condition_at_transfer: assetCondition,
-          notes: 'Initial asset registration in central warehouse',
-          performed_by: userProfile.id,
-        });
-
-        await recordAuditLog(supabase, userProfile, {
-          action: 'CREATE_ASSET',
-          documentType: 'asset',
-          documentId: inserted.id,
-          documentNumber: finalCode,
-          newValues: payload,
-          details: `Registered asset ${finalCode}`,
-        });
-      }
-
+      const finalCode = res.asset_code;
       onNotify(
         'success',
         editingAsset
@@ -362,7 +323,7 @@ export function EquipmentAssetsView({
       setAssetModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Save asset failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ بيانات الجهاز', en: 'Save asset failed' }));
     } finally {
       setAssetSaving(false);
     }
@@ -405,78 +366,50 @@ export function EquipmentAssetsView({
 
     setCustodyBusy(true);
     try {
-      const { data: genNum, error: numErr } = await supabase.rpc('generate_asset_movement_number');
-      if (numErr) throw numErr;
-      const movNum = String(genNum);
-
       const newDeptId = custodyMode === 'return_to_stock' ? null : custodyDeptId || null;
       const newCustodian = custodyMode === 'return_to_stock' ? '' : custodyName.trim();
-      const newCustodianUid = custodyMode === 'return_to_stock' ? null : custodyUserId || null;
 
-      const { data: movInserted, error: movErr } = await supabase
-        .from('asset_movements')
-        .insert({
-          movement_number: movNum,
-          asset_id: detailAsset.id,
-          movement_type: custodyMode,
-          from_department_id: detailAsset.department_id,
-          to_department_id: newDeptId,
-          from_custodian: detailAsset.custodian_name,
-          to_custodian: newCustodian,
-          from_location: detailAsset.current_location,
-          to_location: custodyLocation.trim(),
-          condition_at_transfer: custodyCondition,
-          notes: custodyNotes.trim(),
-          performed_by: userProfile.id,
-        })
-        .select(
-          '*, from_department:departments!asset_movements_from_department_id_fkey(*), to_department:departments!asset_movements_to_department_id_fkey(*)'
-        )
-        .single();
-      if (movErr) throw movErr;
-
-      const { error: updErr } = await supabase
-        .from('assets')
-        .update({
-          department_id: newDeptId,
-          custodian_name: newCustodian,
-          custodian_user_id: newCustodianUid,
-          current_location: custodyLocation.trim(),
-          condition: custodyCondition,
-          status: custodyNextStatus,
-        })
-        .eq('id', detailAsset.id);
-      if (updErr) throw updErr;
-
-      await recordAuditLog(supabase, userProfile, {
-        action: `ASSET_${custodyMode.toUpperCase()}`,
-        documentType: 'asset',
-        documentId: detailAsset.id,
-        documentNumber: detailAsset.asset_code,
-        oldValues: {
-          status: detailAsset.status,
-          department_id: detailAsset.department_id,
-          custodian_name: detailAsset.custodian_name,
-        },
-        newValues: {
-          status: custodyNextStatus,
-          department_id: newDeptId,
-          custodian_name: newCustodian,
-          movement_number: movNum,
-        },
-        details: `Asset ${detailAsset.asset_code} custody movement ${movNum} (${custodyMode})`,
+      const movNum = await recordAssetMovement(userProfile, detailAsset, {
+        movement_type: custodyMode,
+        to_department_id: newDeptId,
+        to_custodian: newCustodian,
+        to_location: custodyLocation.trim(),
+        condition_at_transfer: custodyCondition,
+        new_status: custodyNextStatus,
+        notes: custodyNotes.trim(),
       });
+
+      const fromDept = detailAsset.department_id
+        ? departments.find((d) => d.id === detailAsset.department_id) || detailAsset.departments || null
+        : null;
+      const toDept = newDeptId ? departments.find((d) => d.id === newDeptId) || null : null;
+      const constructedMovement: AssetMovement = {
+        id: `mov-${Date.now()}`,
+        movement_number: movNum,
+        asset_id: detailAsset.id,
+        movement_type: custodyMode,
+        from_department_id: detailAsset.department_id,
+        to_department_id: newDeptId,
+        from_custodian: detailAsset.custodian_name,
+        to_custodian: newCustodian,
+        from_location: detailAsset.current_location,
+        to_location: custodyLocation.trim(),
+        condition_at_transfer: custodyCondition,
+        notes: custodyNotes.trim(),
+        performed_by: userProfile.id,
+        created_at: new Date().toISOString(),
+        from_department: fromDept,
+        to_department: toDept,
+        assets: { ...detailAsset, status: custodyNextStatus },
+      };
 
       onNotify('success', isAr ? `تم تنفيذ حركة العهدة ${movNum}` : `Custody movement ${movNum} recorded`);
       setCustodyMode(null);
-      setPrintCustodyMovement({
-        ...(movInserted as AssetMovement),
-        assets: { ...detailAsset, status: custodyNextStatus },
-      });
+      setPrintCustodyMovement(constructedMovement);
       setDetailAsset(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Custody operation failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل تنفيذ حركة العهدة', en: 'Custody operation failed' }));
     } finally {
       setCustodyBusy(false);
     }
@@ -526,12 +459,12 @@ export function EquipmentAssetsView({
     if (!file) return;
     setMaintUploading(true);
     try {
-      const att = await uploadPrivateAttachment(supabase, file, 'maintenance');
+      const att = await uploadPrivateAttachment(file, 'maintenance');
       setMaintAttachments((prev) => [...prev, att]);
       setMaintModalDirty(true);
       onNotify('success', isAr ? 'تم إرفاق تقرير الصيانة' : 'Maintenance file attached');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Upload failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل رفع المرفق', en: 'Upload failed' }));
     } finally {
       setMaintUploading(false);
       e.target.value = '';
@@ -551,10 +484,23 @@ export function EquipmentAssetsView({
     setMaintSaving(true);
     try {
       const cleanParts = maintParts.filter((p) => p.item_name.trim() && p.quantity > 0);
-      const payload = {
+      const targetAsset = assets.find((a) => a.id === maintAssetId);
+      let syncStatus: AssetStatus | null = null;
+      if (targetAsset) {
+        if (maintStatus === 'in_progress' && targetAsset.status !== 'under_maintenance') {
+          syncStatus = 'under_maintenance';
+        } else if (maintStatus === 'completed' && targetAsset.status === 'under_maintenance') {
+          syncStatus = targetAsset.department_id ? 'in_use' : 'in_stock';
+        }
+      }
+
+      const { maintenance_number: maintNum } = await saveAssetMaintenance(userProfile, {
+        id: editingMaint?.id,
         asset_id: maintAssetId,
+        asset_code: targetAsset?.asset_code || '',
         maintenance_type: maintType,
         request_date: maintDate,
+        reported_by_name: userProfile.full_name_ar || userProfile.full_name_en || userProfile.email,
         problem_description: maintProblem.trim(),
         assigned_technician: maintTech.trim(),
         start_date: maintStartDate || null,
@@ -565,99 +511,37 @@ export function EquipmentAssetsView({
         status: maintStatus,
         notes: maintNotes.trim(),
         attachments: maintAttachments,
-      };
-
-      let maintNum = editingMaint?.maintenance_number;
-      let maintId = editingMaint?.id;
-
-      if (editingMaint) {
-        const { error } = await supabase
-          .from('asset_maintenance')
-          .update(payload)
-          .eq('id', editingMaint.id);
-        if (error) throw error;
-      } else {
-        const { data: genNum, error: numErr } = await supabase.rpc('generate_maintenance_number');
-        if (numErr) throw numErr;
-        maintNum = String(genNum);
-
-        const { data: inserted, error } = await supabase
-          .from('asset_maintenance')
-          .insert({
-            ...payload,
-            maintenance_number: maintNum,
-            reported_by: userProfile.id,
-            reported_by_name: userProfile.full_name_ar || userProfile.full_name_en || userProfile.email,
-          })
-          .select()
-          .single();
-        if (error) throw error;
-        maintId = inserted.id;
-      }
-
-      const targetAsset = assets.find((a) => a.id === maintAssetId);
-      if (targetAsset) {
-        if (maintStatus === 'in_progress' && targetAsset.status !== 'under_maintenance') {
-          await supabase.from('assets').update({ status: 'under_maintenance' }).eq('id', targetAsset.id);
-          const { data: movNum } = await supabase.rpc('generate_asset_movement_number');
-          await supabase.from('asset_movements').insert({
-            movement_number: String(movNum || `AMV-${Date.now()}`),
-            asset_id: targetAsset.id,
-            movement_type: 'maintenance_out',
-            from_department_id: targetAsset.department_id,
-            to_department_id: targetAsset.department_id,
-            from_custodian: targetAsset.custodian_name,
-            to_custodian: maintTech.trim() || 'Biomedical Maintenance',
-            from_location: targetAsset.current_location,
-            to_location: 'Maintenance Workshop',
-            condition_at_transfer: targetAsset.condition,
-            notes: `Maintenance ${maintNum} started`,
-            performed_by: userProfile.id,
-          });
-        } else if (maintStatus === 'completed') {
-          const restoredStatus: AssetStatus = targetAsset.department_id ? 'in_use' : 'in_stock';
-          await supabase
-            .from('assets')
-            .update({
-              status: targetAsset.status === 'under_maintenance' ? restoredStatus : targetAsset.status,
-              next_maintenance_date: maintNextDueDate || targetAsset.next_maintenance_date,
-            })
-            .eq('id', targetAsset.id);
-          if (targetAsset.status === 'under_maintenance') {
-            const { data: movNum } = await supabase.rpc('generate_asset_movement_number');
-            await supabase.from('asset_movements').insert({
-              movement_number: String(movNum || `AMV-${Date.now()}`),
-              asset_id: targetAsset.id,
-              movement_type: 'maintenance_return',
-              from_department_id: targetAsset.department_id,
-              to_department_id: targetAsset.department_id,
-              from_custodian: maintTech.trim() || 'Maintenance',
-              to_custodian: targetAsset.custodian_name,
-              from_location: 'Maintenance Workshop',
-              to_location: targetAsset.current_location,
-              condition_at_transfer: targetAsset.condition,
-              notes: `Maintenance ${maintNum} completed: ${maintResult.trim()}`,
-              performed_by: userProfile.id,
-            });
-          }
-        }
-      }
-
-      await recordAuditLog(supabase, userProfile, {
-        action: editingMaint ? 'UPDATE_MAINTENANCE' : 'CREATE_MAINTENANCE',
-        documentType: 'asset_maintenance',
-        documentId: maintId,
-        documentNumber: maintNum,
-        newValues: payload,
-        details: `${editingMaint ? 'Updated' : 'Created'} maintenance ${maintNum}`,
+        sync_asset_status: syncStatus,
       });
+
+      if (targetAsset && syncStatus === 'under_maintenance') {
+        await recordAssetMovement(userProfile, targetAsset, {
+          movement_type: 'maintenance_out',
+          to_department_id: targetAsset.department_id,
+          to_custodian: maintTech.trim() || 'Biomedical Maintenance',
+          to_location: 'Maintenance Workshop',
+          condition_at_transfer: targetAsset.condition,
+          new_status: 'under_maintenance',
+          notes: `Maintenance ${maintNum} started`,
+        });
+      } else if (targetAsset && syncStatus && targetAsset.status === 'under_maintenance') {
+        await recordAssetMovement(userProfile, targetAsset, {
+          movement_type: 'maintenance_return',
+          to_department_id: targetAsset.department_id,
+          to_custodian: targetAsset.custodian_name,
+          to_location: targetAsset.current_location,
+          condition_at_transfer: targetAsset.condition,
+          new_status: syncStatus,
+          notes: `Maintenance ${maintNum} completed: ${maintResult.trim()}`,
+        });
+      }
 
       onNotify('success', isAr ? `تم حفظ سجل الصيانة ${maintNum}` : `Maintenance ${maintNum} saved`);
       setMaintModalDirty(false);
       setMaintModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Save maintenance failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ سجل الصيانة', en: 'Save maintenance failed' }));
     } finally {
       setMaintSaving(false);
     }
@@ -1419,7 +1303,6 @@ export function EquipmentAssetsView({
         <DocumentDetailModal
           open={Boolean(detailAsset)}
           lang={lang}
-          supabase={supabase}
           title={isAr ? detailAsset.name_ar : detailAsset.name_en}
           documentNumber={detailAsset.asset_code}
           statusDomain="asset"
@@ -1795,7 +1678,6 @@ export function EquipmentAssetsView({
       {/* Official Printable Handover / Return Custody Form Modal */}
       {printCustodyMovement && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}

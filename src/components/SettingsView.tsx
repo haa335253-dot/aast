@@ -9,19 +9,20 @@ import {
   Upload,
   Warehouse as WarehouseIcon,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { HospitalSettings, UserProfile, Warehouse } from '../types/erp';
 import { UI_TEXT, type Language } from '../lib/i18n';
 import { recordAuditLog } from '../lib/auditService';
 import { OFFICIAL_HOSPITAL_HEADER_AR } from '../lib/printDocumentLogic';
 import { hasPermission } from '../lib/permissions';
-import { formatSupabaseError } from '../lib/supabaseError';
+import { firebaseConfig } from '../lib/firebaseClient';
+import { HOSPITAL_SETTINGS_DOC_ID, updateHospitalLogoSetting } from '../lib/erpDataService';
+import { saveWarehouse } from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface SettingsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   hospitalSettings: HospitalSettings | null;
@@ -30,11 +31,42 @@ interface SettingsViewProps {
   onNotify: (type: 'success' | 'error' | 'warning', message: string) => void;
 }
 
-const HOSPITAL_SETTINGS_ID = '00000000-0000-0000-0000-000000000001';
+async function readAndCompressLogoDataUrl(file: File): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+
+  if (rawDataUrl.length <= 550_000 || file.type === 'image/svg+xml') {
+    return rawDataUrl;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const outPng = canvas.toDataURL('image/png');
+      resolve(outPng.length <= 800_000 ? outPng : canvas.toDataURL('image/webp', 0.88));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
 
 export function SettingsView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   hospitalSettings,
@@ -81,47 +113,24 @@ export function SettingsView({
 
     setLogoUploading(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed to read image file'));
-        reader.readAsDataURL(file);
+      const dataUrl = await readAndCompressLogoDataUrl(file);
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const logoPath = `branding/hospital-logo-${Date.now()}_${safeName}`;
+
+      await updateHospitalLogoSetting({
+        actor: userProfile,
+        logoDataUrl: dataUrl,
+        logoPath,
+        logoMime: file.type,
+        logoFilename: file.name,
       });
 
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData.session?.user?.id;
-      if (!userId) throw new Error('Authentication session required');
-
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const storagePath = `branding/hospital-logo-${Date.now()}_${safeName}`;
-      await supabase.storage
-        .from('receipt-attachments')
-        .upload(storagePath, file, {
-          contentType: file.type,
-          upsert: true,
-        })
-        .catch(() => undefined);
-
-      const { error: dbErr } = await supabase.from('hospital_settings').upsert(
-        {
-          id: HOSPITAL_SETTINGS_ID,
-          hospital_logo_data_url: dataUrl,
-          hospital_logo_path: storagePath,
-          hospital_logo_mime: file.type,
-          hospital_logo_filename: file.name,
-          updated_by: userId,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      );
-      if (dbErr) throw dbErr;
-
-      await recordAuditLog(supabase, userProfile, {
+      await recordAuditLog(userProfile, {
         action: 'UPDATE_HOSPITAL_LOGO',
         documentType: 'hospital_settings',
-        documentId: HOSPITAL_SETTINGS_ID,
+        documentId: HOSPITAL_SETTINGS_DOC_ID,
         documentNumber: file.name,
-        newValues: { fileName: file.name, contentType: file.type, storagePath, sizeBytes: file.size },
+        newValues: { fileName: file.name, contentType: file.type, logoPath, sizeBytes: file.size },
         details: `Updated official hospital print logo (${file.name})`,
       });
 
@@ -133,7 +142,7 @@ export function SettingsView({
           : 'Official hospital logo uploaded and applied to all printable documents'
       );
     } catch (err) {
-      onNotify('error', formatSupabaseError(err, lang));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setLogoUploading(false);
     }
@@ -143,28 +152,18 @@ export function SettingsView({
     if (!canManageSettings) return;
     setLogoUploading(true);
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData.session?.user?.id;
-      if (!userId) throw new Error('Authentication session required');
+      await updateHospitalLogoSetting({
+        actor: userProfile,
+        logoDataUrl: '',
+        logoPath: '',
+        logoMime: '',
+        logoFilename: '',
+      });
 
-      const { error: dbErr } = await supabase.from('hospital_settings').upsert(
-        {
-          id: HOSPITAL_SETTINGS_ID,
-          hospital_logo_data_url: '',
-          hospital_logo_path: '',
-          hospital_logo_mime: '',
-          hospital_logo_filename: '',
-          updated_by: userId,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      );
-      if (dbErr) throw dbErr;
-
-      await recordAuditLog(supabase, userProfile, {
+      await recordAuditLog(userProfile, {
         action: 'REMOVE_HOSPITAL_LOGO',
         documentType: 'hospital_settings',
-        documentId: HOSPITAL_SETTINGS_ID,
+        documentId: HOSPITAL_SETTINGS_DOC_ID,
         documentNumber: 'LOGO_REMOVED',
         details: 'Removed official hospital print logo',
       });
@@ -173,7 +172,7 @@ export function SettingsView({
       onNotify('success', isAr ? 'تمت إزالة شعار المستشفى الرسمي' : 'Official hospital logo removed');
       setConfirmRemoveLogoOpen(false);
     } catch (err) {
-      onNotify('error', formatSupabaseError(err, lang));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setLogoUploading(false);
     }
@@ -184,27 +183,13 @@ export function SettingsView({
     if (!code.trim() || !nameAr.trim() || !nameEn.trim()) return;
     setSaving(true);
     try {
-      const payload = {
+      await saveWarehouse(userProfile, {
         warehouse_code: code.trim().toUpperCase(),
         name_ar: nameAr.trim(),
         name_en: nameEn.trim(),
         location_description: locationDesc.trim(),
         is_central: false,
         status: 'active',
-      };
-      const { data, error } = await supabase
-        .from('warehouses')
-        .insert(payload)
-        .select()
-        .single();
-      if (error) throw error;
-      await recordAuditLog(supabase, userProfile, {
-        action: 'CREATE_WAREHOUSE',
-        documentType: 'warehouse',
-        documentId: data?.id,
-        documentNumber: payload.warehouse_code,
-        newValues: payload,
-        details: `Created warehouse ${payload.warehouse_code}`,
       });
       onNotify('success', isAr ? 'تمت إضافة المخزن بنجاح' : 'Warehouse added');
       setCode('');
@@ -213,7 +198,7 @@ export function SettingsView({
       setLocationDesc('');
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to add warehouse');
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setSaving(false);
     }
@@ -450,17 +435,19 @@ export function SettingsView({
         </form>
       </div>
 
-      {/* Supabase Connection Summary */}
+      {/* Firebase Infrastructure Summary */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex items-center gap-2">
           <Database className="w-5 h-5 text-[#0D9488]" />
           <h3 className="text-sm font-bold text-slate-900">
-            {isAr ? 'حالة الاتصال بـ Supabase' : 'Supabase Infrastructure Status'}
+            {isAr ? 'حالة الاتصال بـ Firebase' : 'Firebase Infrastructure Status'}
           </h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5">
-            <p className="text-slate-500">{isAr ? 'قاعدة البيانات و RLS' : 'Database & RLS'}</p>
+            <p className="text-slate-500">
+              {isAr ? 'Cloud Firestore وقواعد الأمان' : 'Cloud Firestore & Rules'}
+            </p>
             <p
               className={`inline-flex items-center gap-1.5 font-bold ${
                 Boolean(userProfile?.is_active) ? 'text-teal-700' : 'text-amber-700'
@@ -474,24 +461,33 @@ export function SettingsView({
               <span>
                 {Boolean(userProfile?.is_active)
                   ? isAr
-                    ? 'متصل ونشط'
+                    ? 'متصل ومفعّل'
                     : 'Connected & Enforced'
                   : isAr
                   ? 'غير متصل'
                   : 'Disconnected'}
               </span>
             </p>
+            <p className="text-[11px] font-mono-tabular text-slate-500 truncate">
+              {firebaseConfig.projectId}
+            </p>
           </div>
           <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5">
             <p className="text-slate-500">{isAr ? 'المصادقة' : 'Authentication'}</p>
             <p className="inline-flex items-center gap-1.5 font-bold text-teal-700">
               <CheckCircle2 className="w-4 h-4" />
-              <span>Supabase Auth</span>
+              <span>Firebase Auth</span>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {isAr ? 'Google + البريد الإلكتروني' : 'Google + Email/Password'}
             </p>
           </div>
           <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5">
-            <p className="text-slate-500">{isAr ? 'تخزين المرفقات والشعار' : 'Storage Bucket'}</p>
-            <p className="font-mono-tabular font-bold text-slate-800">receipt-attachments</p>
+            <p className="text-slate-500">{isAr ? 'تخزين المرفقات والشعار' : 'Attachment & Logo Store'}</p>
+            <p className="font-mono-tabular font-bold text-slate-800">Firestore stored_files</p>
+            <p className="text-[11px] text-slate-500">
+              {isAr ? 'متوافق مع باقة Firebase Spark' : 'Firebase Spark Compatible'}
+            </p>
           </div>
         </div>
       </div>

@@ -1,0 +1,939 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Hospital ERP user profile linked to Firebase Auth UID with RBAC role and active state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 200 },
+        "full_name_ar": { "type": "string", "maxLength": 200 },
+        "full_name_en": { "type": "string", "maxLength": 200 },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "warehouse_manager", "storekeeper", "approver", "department_user", "auditor"]
+        },
+        "department_id": { "type": "string", "maxLength": 128 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "is_active": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "full_name_ar", "full_name_en", "role", "phone", "is_active", "created_at", "updated_at"]
+    },
+    "HospitalSettings": {
+      "title": "HospitalSettings",
+      "description": "Official hospital branding and print logo configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "hospital_logo_data_url": { "type": "string", "maxLength": 900000 },
+        "hospital_logo_path": { "type": "string", "maxLength": 300 },
+        "hospital_logo_mime": { "type": "string", "maxLength": 80 },
+        "hospital_logo_filename": { "type": "string", "maxLength": 200 },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "hospital_logo_data_url", "hospital_logo_path", "hospital_logo_mime", "hospital_logo_filename", "updated_at"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Hospital warehouse master record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "warehouse_code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name_ar": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "name_en": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "location_description": { "type": "string", "maxLength": 400 },
+        "is_central": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "warehouse_code", "name_ar", "name_en", "is_central", "status", "created_at", "updated_at"]
+    },
+    "StorageLocation": {
+      "title": "StorageLocation",
+      "description": "Zone/rack/shelf/bin storage location inside a warehouse.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "location_code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "zone": { "type": "string", "maxLength": 64 },
+        "rack": { "type": "string", "maxLength": 64 },
+        "shelf": { "type": "string", "maxLength": 64 },
+        "bin": { "type": "string", "maxLength": 64 },
+        "storage_condition": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "warehouse_id", "location_code", "storage_condition", "status", "created_at", "updated_at"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Hospital clinical or administrative department.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "department_code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name_ar": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "name_en": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "department_type": { "type": "string", "maxLength": 64 },
+        "manager_name": { "type": "string", "maxLength": 200 },
+        "contact_info": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "department_code", "name_ar", "name_en", "department_type", "status", "created_at", "updated_at"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Hospital medical and general supplier master record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplier_code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "contact_person": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 400 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "supplier_code", "name", "status", "created_at", "updated_at"]
+    },
+    "ItemCategory": {
+      "title": "ItemCategory",
+      "description": "System and confirmed custom item categories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "name_ar": { "type": "string", "maxLength": 160 },
+        "name_en": { "type": "string", "maxLength": 160 },
+        "is_system": { "type": "boolean" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "name_ar", "name_en", "is_system", "created_at"]
+    },
+    "Item": {
+      "title": "Item",
+      "description": "Catalog master item definition without mutable balance fields.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "item_code": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "barcode": { "type": "string", "maxLength": 120 },
+        "name_ar": { "type": "string", "maxLength": 240 },
+        "name_en": { "type": "string", "maxLength": 240 },
+        "main_category": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subcategory": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "unit_of_measure": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "manufacturer": { "type": "string", "maxLength": 200 },
+        "model_number": { "type": "string", "maxLength": 120 },
+        "min_stock_level": { "type": "number" },
+        "max_stock_level": { "type": "number" },
+        "reorder_level": { "type": "number" },
+        "is_batch_tracked": { "type": "boolean" },
+        "is_expiry_tracked": { "type": "boolean" },
+        "is_serialized": { "type": "boolean" },
+        "storage_requirements": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "item_code", "name_ar", "name_en", "main_category", "unit_of_measure", "status", "created_at", "updated_at"]
+    },
+    "ItemUnit": {
+      "title": "ItemUnit",
+      "description": "Alternate units of measure and conversion factors for an item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "unit_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "conversion_factor": { "type": "number" },
+        "barcode": { "type": "string", "maxLength": 120 },
+        "is_default": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "item_id", "unit_name", "conversion_factor", "is_default", "created_at"]
+    },
+    "InventoryBalance": {
+      "title": "InventoryBalance",
+      "description": "Aggregated warehouse-item available and reserved quantities.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "available_quantity": { "type": "number" },
+        "reserved_quantity": { "type": "number" },
+        "total_quantity": { "type": "number" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "warehouse_id", "item_id", "available_quantity", "reserved_quantity", "total_quantity", "updated_at"]
+    },
+    "InventoryBatch": {
+      "title": "InventoryBatch",
+      "description": "FEFO lot/batch/expiry/quarantine balance per warehouse, item, and location.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "production_date": { "type": "string", "maxLength": 32 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "serial_number": { "type": "string", "maxLength": 120 },
+        "available_quantity": { "type": "number" },
+        "reserved_quantity": { "type": "number" },
+        "quarantined_quantity": { "type": "number" },
+        "last_movement_at": { "type": "string", "format": "date-time" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "warehouse_id", "item_id", "available_quantity", "reserved_quantity", "quarantined_quantity", "last_movement_at", "created_at"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable append-only warehouse ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "movement_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batch_id": { "type": "string", "maxLength": 128 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "department_id": { "type": "string", "maxLength": 128 },
+        "movement_type": { "type": "string", "maxLength": 64 },
+        "quantity_change": { "type": "number" },
+        "balance_before": { "type": "number" },
+        "balance_after": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "production_date": { "type": "string", "maxLength": 32 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "serial_number": { "type": "string", "maxLength": 120 },
+        "reference_type": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "reference_id": { "type": "string", "maxLength": 128 },
+        "reference_number": { "type": "string", "maxLength": 120 },
+        "idempotency_key": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "performed_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "movement_number", "warehouse_id", "item_id", "movement_type", "quantity_change", "balance_before", "balance_after", "unit", "reference_type", "performed_by", "created_at"]
+    },
+    "StockReceipt": {
+      "title": "StockReceipt",
+      "description": "Stock receiving header document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receipt_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "receipt_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "supplier_id": { "type": "string", "maxLength": 128 },
+        "source_label": { "type": "string", "maxLength": 240 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reference_number": { "type": "string", "maxLength": 120 },
+        "received_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "posted_by": { "type": "string", "maxLength": 128 },
+        "approved_at": { "type": "string", "maxLength": 64 },
+        "posted_at": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "rejection_reason": { "type": "string", "maxLength": 1000 },
+        "attachments": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "pending_approval", "approved", "posted", "rejected", "cancelled"] },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "receipt_number", "receipt_date", "warehouse_id", "received_by", "attachments", "status", "created_by", "created_at", "updated_at"]
+    },
+    "StockReceiptItem": {
+      "title": "StockReceiptItem",
+      "description": "Stock receiving line item linked to stock_receipts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receipt_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "conversion_factor": { "type": "number" },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "production_date": { "type": "string", "maxLength": 32 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "serial_number": { "type": "string", "maxLength": 120 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "accepted_quantity": { "type": "number" },
+        "rejected_quantity": { "type": "number" },
+        "rejection_reason": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "receipt_id", "item_id", "quantity", "unit", "conversion_factor", "accepted_quantity", "rejected_quantity", "created_at"]
+    },
+    "IssueRequest": {
+      "title": "IssueRequest",
+      "description": "Department issue request header (approval-free open workflow).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "request_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "request_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "department_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requested_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewed_by": { "type": "string", "maxLength": 128 },
+        "reviewed_at": { "type": "string", "maxLength": 64 },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "approved_at": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "rejection_reason": { "type": "string", "maxLength": 1000 },
+        "attachments": { "type": "array" },
+        "status": { "type": "string", "enum": ["draft", "open", "pending_approval", "approved", "partially_issued", "fully_issued", "rejected", "cancelled"] },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "request_number", "request_date", "department_id", "warehouse_id", "requested_by", "attachments", "status", "created_by", "created_at", "updated_at"]
+    },
+    "IssueRequestItem": {
+      "title": "IssueRequestItem",
+      "description": "Line item inside an issue request.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "conversion_factor": { "type": "number" },
+        "requested_quantity": { "type": "number" },
+        "approved_quantity": { "type": "number" },
+        "issued_quantity": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "request_id", "item_id", "unit", "conversion_factor", "requested_quantity", "approved_quantity", "issued_quantity", "created_at"]
+    },
+    "StockReservation": {
+      "title": "StockReservation",
+      "description": "Batch-level stock reservation record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "request_item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batch_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reserved_quantity": { "type": "number" },
+        "issued_quantity": { "type": "number" },
+        "released_quantity": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "partially_fulfilled", "fulfilled", "released"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "request_id", "request_item_id", "warehouse_id", "item_id", "batch_id", "reserved_quantity", "issued_quantity", "released_quantity", "status", "created_at", "updated_at"]
+    },
+    "StockIssue": {
+      "title": "StockIssue",
+      "description": "Direct or request-based stock issue voucher header (immutable once posted).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issue_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "issue_type": { "type": "string", "enum": ["request_based", "direct"] },
+        "issue_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "department_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "issue_request_id": { "type": "string", "maxLength": 128 },
+        "requested_by": { "type": "string", "maxLength": 128 },
+        "issued_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "delivered_by_name": { "type": "string", "maxLength": 200 },
+        "recipient_name": { "type": "string", "maxLength": 200 },
+        "recipient_employee_id": { "type": "string", "maxLength": 80 },
+        "recipient_signature": { "type": "string", "maxLength": 250000 },
+        "reference_number": { "type": "string", "maxLength": 120 },
+        "purpose": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["draft", "posted", "partially_issued", "cancelled"] },
+        "posted_by": { "type": "string", "maxLength": 128 },
+        "posted_at": { "type": "string", "maxLength": 64 },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "issue_number", "issue_type", "issue_date", "warehouse_id", "department_id", "issued_by", "status", "created_by", "created_at", "updated_at"]
+    },
+    "StockIssueItem": {
+      "title": "StockIssueItem",
+      "description": "Line item belonging to a stock_issues voucher.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issue_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "request_item_id": { "type": "string", "maxLength": 128 },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batch_id": { "type": "string", "maxLength": 128 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "conversion_factor": { "type": "number" },
+        "requested_quantity": { "type": "number" },
+        "approved_quantity": { "type": "number" },
+        "issued_quantity": { "type": "number" },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "issue_id", "item_id", "unit", "conversion_factor", "issued_quantity", "created_at"]
+    },
+    "StockReturn": {
+      "title": "StockReturn",
+      "description": "Department stock return header pending warehouse inspection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "return_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "return_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "department_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "original_issue_id": { "type": "string", "maxLength": 128 },
+        "original_issue_number": { "type": "string", "maxLength": 64 },
+        "returned_by_name": { "type": "string", "maxLength": 200 },
+        "received_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inspected_by": { "type": "string", "maxLength": 128 },
+        "inspected_at": { "type": "string", "maxLength": 64 },
+        "return_reason": { "type": "string", "maxLength": 1000 },
+        "rejection_reason": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["pending_inspection", "accepted", "quarantined", "rejected", "scrapped"] },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "return_number", "return_date", "warehouse_id", "department_id", "received_by", "status", "created_by", "created_at", "updated_at"]
+    },
+    "StockReturnItem": {
+      "title": "StockReturnItem",
+      "description": "Line item inside a stock_returns document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "return_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "conversion_factor": { "type": "number" },
+        "quantity": { "type": "number" },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "condition": { "type": "string", "enum": ["good", "opened", "damaged", "expired", "defective"] },
+        "inspection_result": { "type": "string", "enum": ["pending", "accepted", "quarantined", "rejected", "scrapped"] },
+        "rejection_reason": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "return_id", "item_id", "unit", "conversion_factor", "quantity", "condition", "inspection_result", "created_at"]
+    },
+    "InventoryCount": {
+      "title": "InventoryCount",
+      "description": "Physical stock count session header.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "count_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "count_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scope": { "type": "string", "enum": ["all", "category", "specific_items", "location"] },
+        "scope_filter": { "type": "object" },
+        "is_blind": { "type": "boolean" },
+        "counted_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewed_by": { "type": "string", "maxLength": 128 },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "approved_at": { "type": "string", "maxLength": 64 },
+        "rejection_reason": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["draft", "in_progress", "pending_approval", "approved", "rejected"] },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "count_number", "count_date", "warehouse_id", "scope", "is_blind", "counted_by", "status", "created_by", "created_at", "updated_at"]
+    },
+    "InventoryCountItem": {
+      "title": "InventoryCountItem",
+      "description": "Physical count line snapshot with book and actual quantities.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "count_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batch_id": { "type": "string", "maxLength": 128 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "book_quantity": { "type": "number" },
+        "actual_quantity": { "type": "number" },
+        "variance_quantity": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "count_id", "item_id", "book_quantity", "created_at"]
+    },
+    "StockAdjustment": {
+      "title": "StockAdjustment",
+      "description": "Stock adjustment requiring segregation-of-duties approval before posting.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adjustment_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adjustment_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batch_id": { "type": "string", "maxLength": 128 },
+        "storage_location_id": { "type": "string", "maxLength": 128 },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "adjustment_type": { "type": "string", "enum": ["increase", "decrease", "damage", "loss", "error_correction", "expiry", "count_variance"] },
+        "quantity_change": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "supporting_document": { "type": "string", "maxLength": 240 },
+        "attachments": { "type": "array" },
+        "inventory_count_id": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["draft", "pending_approval", "approved", "posted", "rejected"] },
+        "rejection_reason": { "type": "string", "maxLength": 1000 },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "approved_at": { "type": "string", "maxLength": 64 },
+        "posted_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adjustment_number", "adjustment_date", "warehouse_id", "item_id", "adjustment_type", "quantity_change", "reason", "attachments", "status", "created_by", "created_at", "updated_at"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Fixed medical equipment and hospital asset register.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "asset_code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name_ar": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "name_en": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "manufacturer": { "type": "string", "maxLength": 200 },
+        "model": { "type": "string", "maxLength": 120 },
+        "serial_number": { "type": "string", "maxLength": 120 },
+        "barcode": { "type": "string", "maxLength": 120 },
+        "purchase_receiving_ref": { "type": "string", "maxLength": 120 },
+        "receiving_date": { "type": "string", "maxLength": 32 },
+        "department_id": { "type": "string", "maxLength": 128 },
+        "current_location": { "type": "string", "maxLength": 240 },
+        "custodian_name": { "type": "string", "maxLength": 200 },
+        "custodian_user_id": { "type": "string", "maxLength": 128 },
+        "condition": { "type": "string", "enum": ["excellent", "good", "fair", "poor", "damaged"] },
+        "status": { "type": "string", "enum": ["in_stock", "assigned", "in_use", "under_maintenance", "out_of_service", "retired", "disposed"] },
+        "warranty_expiry": { "type": "string", "maxLength": 32 },
+        "next_maintenance_date": { "type": "string", "maxLength": 32 },
+        "attachments": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "asset_code", "name_ar", "name_en", "category", "condition", "status", "attachments", "created_at", "updated_at"]
+    },
+    "AssetMovement": {
+      "title": "AssetMovement",
+      "description": "Immutable asset custody and transfer ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "movement_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "asset_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "movement_type": { "type": "string", "enum": ["register", "assign", "transfer", "custodian_change", "return_to_stock", "maintenance_out", "maintenance_return", "retire", "dispose"] },
+        "from_department_id": { "type": "string", "maxLength": 128 },
+        "to_department_id": { "type": "string", "maxLength": 128 },
+        "from_custodian": { "type": "string", "maxLength": 200 },
+        "to_custodian": { "type": "string", "maxLength": 200 },
+        "from_location": { "type": "string", "maxLength": 240 },
+        "to_location": { "type": "string", "maxLength": 240 },
+        "condition_at_transfer": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "performed_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "movement_number", "asset_id", "movement_type", "performed_by", "created_at"]
+    },
+    "AssetMaintenance": {
+      "title": "AssetMaintenance",
+      "description": "Preventive, corrective, and emergency equipment maintenance records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "maintenance_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "asset_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "maintenance_type": { "type": "string", "enum": ["preventive", "corrective", "emergency"] },
+        "request_date": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "reported_by": { "type": "string", "maxLength": 128 },
+        "reported_by_name": { "type": "string", "maxLength": 200 },
+        "problem_description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "assigned_technician": { "type": "string", "maxLength": 200 },
+        "start_date": { "type": "string", "maxLength": 32 },
+        "completion_date": { "type": "string", "maxLength": 32 },
+        "next_due_date": { "type": "string", "maxLength": 32 },
+        "maintenance_result": { "type": "string", "maxLength": 2000 },
+        "parts_used": { "type": "array" },
+        "status": { "type": "string", "enum": ["open", "in_progress", "completed", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "attachments": { "type": "array" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "maintenance_number", "asset_id", "maintenance_type", "request_date", "problem_description", "parts_used", "status", "attachments", "created_at", "updated_at"]
+    },
+    "ApprovalHistoryRecord": {
+      "title": "ApprovalHistoryRecord",
+      "description": "Immutable approval and rejection audit ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "document_type": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "document_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "document_number": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "decision": { "type": "string", "enum": ["approved", "rejected", "cancelled"] },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "decided_by": { "type": "string", "maxLength": 128 },
+        "decided_by_name": { "type": "string", "maxLength": 200 },
+        "decided_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "document_type", "document_id", "document_number", "decision", "decided_by", "decided_at"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable system-wide audit trail log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "user_id": { "type": "string", "maxLength": 128 },
+        "user_email": { "type": "string", "maxLength": 200 },
+        "user_name": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "document_type": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "document_id": { "type": "string", "maxLength": 128 },
+        "document_number": { "type": "string", "maxLength": 120 },
+        "old_values": { "type": "object" },
+        "new_values": { "type": "object" },
+        "details": { "type": "string", "maxLength": 2000 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "user_id", "action", "document_type", "details", "created_at"]
+    },
+    "ImportBatch": {
+      "title": "ImportBatch",
+      "description": "Excel batch import log record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "file_name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "import_type": { "type": "string", "enum": ["items", "items_and_opening_balances", "departments", "suppliers"] },
+        "total_rows": { "type": "number" },
+        "inserted_items": { "type": "number" },
+        "updated_items": { "type": "number" },
+        "opening_balances_posted": { "type": "number" },
+        "skipped_duplicates": { "type": "number" },
+        "error_rows": { "type": "number" },
+        "status": { "type": "string", "enum": ["completed", "partial", "failed"] },
+        "errors_summary": { "type": "array" },
+        "imported_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "file_name", "import_type", "total_rows", "status", "errors_summary", "imported_by", "created_at"]
+    },
+    "PdfImportBatch": {
+      "title": "PdfImportBatch",
+      "description": "Documented PDF inventory import batch header.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "import_number": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "file_name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "file_size": { "type": "number" },
+        "file_hash": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "page_count": { "type": "number" },
+        "storage_path": { "type": "string", "maxLength": 300 },
+        "warehouse_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "import_mode": { "type": "string", "enum": ["opening_balance", "receiving"] },
+        "supplier_id": { "type": "string", "maxLength": 128 },
+        "source_label": { "type": "string", "maxLength": 240 },
+        "document_date": { "type": "string", "maxLength": 32 },
+        "extraction_method": { "type": "string", "enum": ["text", "ocr", "mixed"] },
+        "total_rows": { "type": "number" },
+        "new_items_count": { "type": "number" },
+        "existing_matched_count": { "type": "number" },
+        "excluded_count": { "type": "number" },
+        "imported_count": { "type": "number" },
+        "failed_count": { "type": "number" },
+        "total_quantity": { "type": "number" },
+        "linked_receipt_id": { "type": "string", "maxLength": 128 },
+        "linked_receipt_number": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending_review", "processing", "completed", "partial", "failed", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "errors_summary": { "type": "array" },
+        "imported_by": { "type": "string", "maxLength": 128 },
+        "imported_by_name": { "type": "string", "maxLength": 200 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "posted_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "import_number", "file_name", "file_hash", "warehouse_id", "import_mode", "status", "imported_by", "created_at"]
+    },
+    "PdfImportRowRecord": {
+      "title": "PdfImportRowRecord",
+      "description": "Extracted row belonging to a PDF import batch.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batch_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "row_index": { "type": "number" },
+        "pdf_page": { "type": "number" },
+        "raw_text": { "type": "string", "maxLength": 4000 },
+        "item_code": { "type": "string", "maxLength": 80 },
+        "barcode": { "type": "string", "maxLength": 120 },
+        "name_ar": { "type": "string", "maxLength": 240 },
+        "name_en": { "type": "string", "maxLength": 240 },
+        "raw_category": { "type": "string", "maxLength": 160 },
+        "mapped_category": { "type": "string", "maxLength": 160 },
+        "subcategory": { "type": "string", "maxLength": 160 },
+        "unit_of_measure": { "type": "string", "maxLength": 64 },
+        "quantity": { "type": "number" },
+        "batch_number": { "type": "string", "maxLength": 120 },
+        "expiry_date": { "type": "string", "maxLength": 32 },
+        "extra_data": { "type": "object" },
+        "ocr_confidence": { "type": "number" },
+        "needs_review": { "type": "boolean" },
+        "match_status": { "type": "string", "enum": ["matched_existing", "new_item", "ambiguous", "excluded"] },
+        "matched_item_id": { "type": "string", "maxLength": 128 },
+        "matched_by": { "type": "string", "maxLength": 64 },
+        "row_status": { "type": "string", "enum": ["pending", "created_and_stocked", "linked_and_stocked", "excluded", "failed"] },
+        "error_message": { "type": "string", "maxLength": 500 },
+        "movement_id": { "type": "string", "maxLength": 128 },
+        "movement_number": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "batch_id", "row_index", "pdf_page", "quantity", "match_status", "row_status", "created_at"]
+    },
+    "SystemCounter": {
+      "title": "SystemCounter",
+      "description": "Transactional sequence counter for human-readable document numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "seq": { "type": "number" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "seq", "updated_at"]
+    },
+    "UniquenessLock": {
+      "title": "UniquenessLock",
+      "description": "Atomic uniqueness lock document for codes, barcodes, and idempotency keys.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "target_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "target_id", "created_at"]
+    },
+    "StoredFile": {
+      "title": "StoredFile",
+      "description": "Spark-compatible private attachment file metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "folder": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "file_name": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "content_type": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "size": { "type": "number" },
+        "chunk_count": { "type": "number" },
+        "uploaded_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "folder", "file_name", "content_type", "size", "chunk_count", "uploaded_by", "created_at"]
+    },
+    "StoredFileChunk": {
+      "title": "StoredFileChunk",
+      "description": "Base64 data chunk under 700 KB belonging to a StoredFile.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "maxLength": 750000 }
+      },
+      "required": ["index", "data"]
+    }
+  },
+  "firestore": {
+    "/user_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "RBAC user profiles keyed by Firebase Auth UID (PII protected)."
+    },
+    "/hospital_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/HospitalSettings" },
+      "description": "Official hospital branding and print logo settings."
+    },
+    "/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Hospital central and sub-warehouses."
+    },
+    "/storage_locations/{locationId}": {
+      "schema": { "$ref": "#/entities/StorageLocation" },
+      "description": "Warehouse storage bins, shelves, and cold storage zones."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Hospital clinical and administrative departments."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Medical and general suppliers master."
+    },
+    "/item_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ItemCategory" },
+      "description": "System and confirmed custom item categories."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/Item" },
+      "description": "Item catalog master records."
+    },
+    "/item_units/{unitId}": {
+      "schema": { "$ref": "#/entities/ItemUnit" },
+      "description": "Alternate units of measure for catalog items."
+    },
+    "/inventory_balances/{balanceId}": {
+      "schema": { "$ref": "#/entities/InventoryBalance" },
+      "description": "Warehouse-item aggregated inventory balances keyed by warehouseId__itemId."
+    },
+    "/inventory_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/InventoryBatch" },
+      "description": "FEFO inventory batch and quarantine balances."
+    },
+    "/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable warehouse stock movement ledger."
+    },
+    "/stock_receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/StockReceipt" },
+      "description": "Stock receiving voucher headers."
+    },
+    "/stock_receipt_items/{lineId}": {
+      "schema": { "$ref": "#/entities/StockReceiptItem" },
+      "description": "Line items for stock_receipts."
+    },
+    "/issue_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/IssueRequest" },
+      "description": "Department issue request headers."
+    },
+    "/issue_request_items/{lineId}": {
+      "schema": { "$ref": "#/entities/IssueRequestItem" },
+      "description": "Line items for issue_requests."
+    },
+    "/stock_reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/StockReservation" },
+      "description": "Batch-level stock reservation records."
+    },
+    "/stock_issues/{issueId}": {
+      "schema": { "$ref": "#/entities/StockIssue" },
+      "description": "Direct and request-based stock issue vouchers."
+    },
+    "/stock_issue_items/{lineId}": {
+      "schema": { "$ref": "#/entities/StockIssueItem" },
+      "description": "Line items for stock_issues."
+    },
+    "/stock_returns/{returnId}": {
+      "schema": { "$ref": "#/entities/StockReturn" },
+      "description": "Department stock return headers."
+    },
+    "/stock_return_items/{lineId}": {
+      "schema": { "$ref": "#/entities/StockReturnItem" },
+      "description": "Line items for stock_returns."
+    },
+    "/inventory_counts/{countId}": {
+      "schema": { "$ref": "#/entities/InventoryCount" },
+      "description": "Physical inventory count sessions."
+    },
+    "/inventory_count_items/{lineId}": {
+      "schema": { "$ref": "#/entities/InventoryCountItem" },
+      "description": "Physical inventory count lines."
+    },
+    "/stock_adjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/StockAdjustment" },
+      "description": "Stock adjustments requiring anti-self-approval sign-off."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Medical equipment and fixed assets master."
+    },
+    "/asset_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/AssetMovement" },
+      "description": "Immutable asset custody and movement history."
+    },
+    "/asset_maintenance/{maintenanceId}": {
+      "schema": { "$ref": "#/entities/AssetMaintenance" },
+      "description": "Equipment preventive/corrective/emergency maintenance orders."
+    },
+    "/approval_history/{recordId}": {
+      "schema": { "$ref": "#/entities/ApprovalHistoryRecord" },
+      "description": "Immutable approval/rejection decision history."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable system audit log."
+    },
+    "/import_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/ImportBatch" },
+      "description": "Excel batch import log history."
+    },
+    "/pdf_import_batches/{batchId}": {
+      "schema": { "$ref": "#/entities/PdfImportBatch" },
+      "description": "PDF inventory import batch headers."
+    },
+    "/pdf_import_rows/{rowId}": {
+      "schema": { "$ref": "#/entities/PdfImportRowRecord" },
+      "description": "Extracted rows belonging to a PDF import batch."
+    },
+    "/system_counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SystemCounter" },
+      "description": "Atomic sequence counters for document numbers."
+    },
+    "/uniqueness_locks/{lockKey}": {
+      "schema": { "$ref": "#/entities/UniquenessLock" },
+      "description": "Atomic uniqueness lock sentinel documents."
+    },
+    "/stored_files/{fileId}": {
+      "schema": { "$ref": "#/entities/StoredFile" },
+      "description": "Spark-compatible private attachment file metadata."
+    },
+    "/stored_files/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/StoredFileChunk" },
+      "description": "Base64 chunks belonging to a StoredFile."
+    }
+  }
+}

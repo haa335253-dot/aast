@@ -13,7 +13,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Department,
   InventoryBalance,
@@ -30,7 +29,8 @@ import { ISSUE_REQUEST_STATUS_LABELS, UI_TEXT, type Language } from '../lib/i18n
 import { hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
 import { uploadPrivateAttachment } from '../lib/attachments';
-import { extractSupabaseErrorDetails, formatSupabaseError } from '../lib/supabaseError';
+import { cancelIssueRequest, saveIssueRequestAtomic } from '../lib/erpWorkflowTransactions';
+import { extractFirebaseErrorDetails, formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { BarcodeScannerModal } from './BarcodeTools';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
@@ -42,7 +42,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface IssueRequestsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   departments: Department[];
@@ -71,7 +70,6 @@ function emptyReqLine(): IssueRequestItem {
 
 export function IssueRequestsView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   departments,
@@ -260,13 +258,13 @@ export function IssueRequestsView({
     if (!file) return;
     setUploading(true);
     try {
-      const att = await uploadPrivateAttachment(supabase, file, 'issue-requests');
+      const att = await uploadPrivateAttachment(file, 'issue-requests');
       setAttachments((prev) => [...prev, att]);
       setFormDirty(true);
       onNotify('success', isAr ? 'تم إرفاق المستند بنجاح' : 'Document attached');
     } catch (err) {
-      console.error('Issue request upload error:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('Issue request upload error:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -291,35 +289,25 @@ export function IssueRequestsView({
 
     setSaving(true);
     try {
-      const linePayloads = validLines.map((l) => ({
-        item_id: l.item_id,
-        unit: l.unit,
-        conversion_factor: Number(l.conversion_factor) || 1,
-        requested_quantity: Number(l.requested_quantity),
-        notes: l.notes?.trim() || '',
-      }));
-
-      const { data, error } = await supabase.rpc('save_issue_request_atomic', {
-        p_request_id: editing?.id ?? null,
-        p_request_date: requestDate,
-        p_department_id: departmentId,
-        p_warehouse_id: warehouseId,
-        p_reason: reason.trim(),
-        p_notes: notes.trim(),
-        p_attachments: attachments,
-        p_status: targetStatus,
-        p_lines: linePayloads,
+      const data = await saveIssueRequestAtomic(userProfile, {
+        request_id: editing?.id ?? null,
+        request_date: requestDate,
+        department_id: departmentId,
+        warehouse_id: warehouseId,
+        reason: reason.trim(),
+        notes: notes.trim(),
+        attachments,
+        status: targetStatus,
+        lines: validLines.map((l) => ({
+          item_id: l.item_id,
+          unit: l.unit,
+          conversion_factor: Number(l.conversion_factor) || 1,
+          requested_quantity: Number(l.requested_quantity),
+          notes: l.notes?.trim() || '',
+        })),
       });
 
-      if (error) {
-        console.error('save_issue_request_atomic failed:', extractSupabaseErrorDetails(error));
-        throw error;
-      }
-
-      const savedNum =
-        data && typeof data === 'object' && 'request_number' in data
-          ? String((data as { request_number: string }).request_number)
-          : editing?.request_number || '';
+      const savedNum = data.request_number || editing?.request_number || '';
 
       onNotify(
         'success',
@@ -335,8 +323,8 @@ export function IssueRequestsView({
       setFormOpen(false);
       await onRefresh();
     } catch (err) {
-      console.error('Failed to save issue request:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('Failed to save issue request:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setSaving(false);
     }
@@ -346,21 +334,18 @@ export function IssueRequestsView({
     if (!confirmCancelReq) return;
     setActionBusy(true);
     try {
-      const { error } = await supabase.rpc('cancel_issue_request', {
-        p_request_id: confirmCancelReq.id,
-        p_reason: actionReason.trim() || 'Cancelled by user',
-      });
-      if (error) {
-        console.error('cancel_issue_request failed:', extractSupabaseErrorDetails(error));
-        throw error;
-      }
+      await cancelIssueRequest(
+        userProfile,
+        confirmCancelReq.id,
+        actionReason.trim() || 'Cancelled by user'
+      );
       onNotify('success', isAr ? 'تم إلغاء الطلب وفك أي حجوزات مرتبطة' : 'Request cancelled & any reservations released');
       setDetailReq(null);
       setConfirmCancelReq(null);
       await onRefresh();
     } catch (err) {
-      console.error('Cancel issue request error:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('Cancel issue request error:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setActionBusy(false);
     }
@@ -926,7 +911,6 @@ export function IssueRequestsView({
         <DocumentDetailModal
           open={Boolean(detailReq)}
           lang={lang}
-          supabase={supabase}
           title={isAr ? 'مستند طلب صرف مخزني' : 'Hospital Issue Request Voucher'}
           documentNumber={detailReq.request_number}
           statusDomain="issue_request"
@@ -1151,7 +1135,6 @@ export function IssueRequestsView({
 
       {printRequest && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}

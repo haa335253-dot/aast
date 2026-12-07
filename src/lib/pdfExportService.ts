@@ -1,6 +1,5 @@
 import { degrees, PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../types/erp';
 import { recordAuditLog } from './auditService';
 import {
@@ -997,7 +996,6 @@ export async function exportOfficialPdf(
 }
 
 export async function recordPrintAuditEvent(
-  supabase: SupabaseClient,
   actor: UserProfile,
   params: {
     mode: 'print' | 'reprint' | 'pdf';
@@ -1020,7 +1018,7 @@ export async function recordPrintAuditEvent(
       : 'PRINT_DOCUMENT';
 
   try {
-    await recordAuditLog(supabase, actor, {
+    await recordAuditLog(actor, {
       action,
       documentType: params.docCategory,
       documentId: params.documentId ?? null,

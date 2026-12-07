@@ -1,6 +1,6 @@
 {
   "name": "AAST Hospital Inventory Management System",
-  "description": "Enterprise hospital warehouse and medical inventory ERP system for the Arab Academy for Science, Technology & Maritime Transport Hospital, powered by Supabase.",
+  "description": "Enterprise hospital warehouse and medical inventory ERP system for the Arab Academy for Science, Technology & Maritime Transport Hospital, powered by Firebase Authentication and Cloud Firestore.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   FileText,
   KeyRound,
+  Mail,
   Pencil,
   Plus,
   Power,
@@ -9,19 +10,26 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AuditLog, Department, UserProfile, UserRole } from '../types/erp';
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, UI_TEXT, type Language } from '../lib/i18n';
 import { hasPermission } from '../lib/permissions';
 import { recordAuditLog } from '../lib/auditService';
-import { formatSupabaseError } from '../lib/supabaseError';
+import {
+  provisionAuthUserWithSecondaryApp,
+  sendFirebasePasswordReset,
+} from '../lib/firebaseClient';
+import {
+  createUserProfileDoc,
+  toggleUserProfileActive,
+  updateUserProfileDoc,
+} from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface UsersAndAuditViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   users: UserProfile[];
   departments: Department[];
@@ -41,7 +49,6 @@ const ROLES: UserRole[] = [
 
 export function UsersAndAuditView({
   lang,
-  supabase,
   userProfile,
   users,
   departments,
@@ -82,9 +89,8 @@ export function UsersAndAuditView({
   const [departmentId, setDepartmentId] = useState<string>('');
   const [phone, setPhone] = useState('');
 
-  // Reset Password Modal
+  // Reset Password Email Modal
   const [resetTarget, setResetTarget] = useState<UserProfile | null>(null);
-  const [newPassword, setNewPassword] = useState('');
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -118,11 +124,6 @@ export function UsersAndAuditView({
       );
     });
   }, [auditLogs, auditSearch, auditDocType]);
-
-  const getToken = async () => {
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token ?? '';
-  };
 
   const openCreate = () => {
     setEditingUser(null);
@@ -158,127 +159,46 @@ export function UsersAndAuditView({
     setModalOpen(false);
   };
 
-  const invokeUserAdminApi = async (params: {
-    endpoint: string;
-    method: 'POST' | 'PATCH';
-    body: Record<string, unknown>;
-    edgeAction: 'create_user' | 'update_user' | 'reset_password';
-    edgePayload: Record<string, unknown>;
-  }): Promise<Record<string, unknown>> => {
-    const token = await getToken();
-    if (!token) {
-      throw new Error(isAr ? 'انتهت جلسة الدخول. يرجى إعادة تسجيل الدخول.' : 'Authentication session expired.');
-    }
-
-    let apiStatus = 0;
-    let apiError = '';
-    try {
-      const res = await fetch(params.endpoint, {
-        method: params.method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(params.body),
-      });
-      apiStatus = res.status;
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = (await res.json()) as Record<string, unknown>;
-        if (res.ok) return data;
-        apiError = typeof data.error === 'string' ? data.error : 'Admin request failed';
-        // Definitive validation/auth errors (400/401/403/404-user-not-found) should surface directly
-        if (res.status !== 404 && res.status !== 503 && res.status !== 502) {
-          throw new Error(apiError);
-        }
-      }
-    } catch (err) {
-      if (err instanceof Error && apiStatus >= 400 && apiStatus < 500 && apiStatus !== 404) {
-        throw err;
-      }
-    }
-
-    // Fallback: try Supabase Edge Function (`supabase/functions/admin-users`)
-    const { data: fnData, error: fnErr } = await supabase.functions.invoke('admin-users', {
-      body: { action: params.edgeAction, ...params.edgePayload },
-    });
-    if (!fnErr && fnData && typeof fnData === 'object' && !('error' in fnData && fnData.error)) {
-      return fnData as Record<string, unknown>;
-    }
-
-    console.error(
-      '[AAST ERP User Admin Error] Configure server-side user admin secret in Vercel or deploy Supabase Edge Function admin-users.',
-      { apiStatus, apiError, fnErr }
-    );
-    throw new Error(
-      isAr
-        ? 'تعذر تنفيذ عملية إدارة حسابات المصادقة لأن خدمة إدارة المستخدمين على الخادم غير مفعّلة حاليًا. يرجى التواصل مع مدير النظام.'
-        : 'Unable to execute user auth administration because the server-side user management service is not configured yet. Please contact your system administrator.'
-    );
-  };
-
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageUsers) return;
     setSaving(true);
     try {
       if (editingUser) {
-        const profilePayload = {
+        await updateUserProfileDoc(userProfile, editingUser, {
           full_name_ar: fullNameAr.trim(),
           full_name_en: fullNameEn.trim(),
           role,
           department_id: departmentId || null,
           phone: phone.trim(),
-        };
-        try {
-          await invokeUserAdminApi({
-            endpoint: `/api/users/${editingUser.id}`,
-            method: 'PATCH',
-            body: profilePayload,
-            edgeAction: 'update_user',
-            edgePayload: { userId: editingUser.id, ...profilePayload },
-          });
-        } catch (apiErr) {
-          // Editing profile metadata (name/role/department/phone) works directly via Super Admin RLS on user_profiles
-          const { error: rlsErr } = await supabase
-            .from('user_profiles')
-            .update(profilePayload)
-            .eq('id', editingUser.id);
-          if (rlsErr) throw apiErr;
-          await recordAuditLog(supabase, userProfile, {
-            action: 'UPDATE_USER',
-            documentType: 'user_profile',
-            documentId: editingUser.id,
-            documentNumber: editingUser.email,
-            newValues: profilePayload,
-            details: `Updated user profile ${editingUser.email}`,
-          });
-        }
+          is_active: editingUser.is_active,
+        });
         onNotify('success', isAr ? 'تم تحديث بيانات المستخدم' : 'User updated');
       } else {
-        const createPayload = {
-          email,
-          password,
-          full_name_ar: fullNameAr,
-          full_name_en: fullNameEn,
+        const cleanEmail = email.trim().toLowerCase();
+        const provisioned = await provisionAuthUserWithSecondaryApp(cleanEmail, password);
+        await createUserProfileDoc(userProfile, {
+          uid: provisioned.uid,
+          email: provisioned.email,
+          full_name_ar: fullNameAr.trim(),
+          full_name_en: fullNameEn.trim(),
           role,
           department_id: departmentId || null,
-          phone,
-        };
-        await invokeUserAdminApi({
-          endpoint: '/api/users',
-          method: 'POST',
-          body: createPayload,
-          edgeAction: 'create_user',
-          edgePayload: createPayload,
+          phone: phone.trim(),
+          is_active: true,
         });
-        onNotify('success', isAr ? 'تم إنشاء المستخدم بنجاح' : 'User created successfully');
+        onNotify(
+          'success',
+          isAr
+            ? 'تم إنشاء المستخدم وإرسال رسالة تأكيد البريد الإلكتروني عبر Firebase Auth'
+            : 'User created and email verification sent via Firebase Auth'
+        );
       }
       setIsDirty(false);
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : formatSupabaseError(err, lang));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setSaving(false);
     }
@@ -298,31 +218,7 @@ export function UsersAndAuditView({
     }
     setToggling(true);
     try {
-      const nextActive = !u.is_active;
-      try {
-        await invokeUserAdminApi({
-          endpoint: `/api/users/${u.id}`,
-          method: 'PATCH',
-          body: { is_active: nextActive },
-          edgeAction: 'update_user',
-          edgePayload: { userId: u.id, is_active: nextActive },
-        });
-      } catch (apiErr) {
-        const { error: rlsErr } = await supabase
-          .from('user_profiles')
-          .update({ is_active: nextActive })
-          .eq('id', u.id);
-        if (rlsErr) throw apiErr;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'UPDATE_USER',
-          documentType: 'user_profile',
-          documentId: u.id,
-          documentNumber: u.email,
-          oldValues: { is_active: u.is_active },
-          newValues: { is_active: nextActive },
-          details: `${nextActive ? 'Activated' : 'Deactivated'} user ${u.email}`,
-        });
-      }
+      const nextActive = await toggleUserProfileActive(userProfile, u);
       onNotify(
         'success',
         nextActive
@@ -336,30 +232,35 @@ export function UsersAndAuditView({
       setToggleTarget(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : formatSupabaseError(err, lang));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setToggling(false);
     }
   };
 
-  const handleResetPassword = async (e: React.FormEvent) => {
+  const handleSendPasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resetTarget || newPassword.length < 8) return;
+    if (!resetTarget) return;
     setSaving(true);
     try {
-      await invokeUserAdminApi({
-        endpoint: `/api/users/${resetTarget.id}/reset-password`,
-        method: 'POST',
-        body: { newPassword },
-        edgeAction: 'reset_password',
-        edgePayload: { userId: resetTarget.id, newPassword },
+      await sendFirebasePasswordReset(resetTarget.email);
+      await recordAuditLog(userProfile, {
+        action: 'SEND_PASSWORD_RESET_EMAIL',
+        documentType: 'user_profile',
+        documentId: resetTarget.id,
+        documentNumber: resetTarget.email,
+        details: `Sent Firebase Auth password reset link to ${resetTarget.email}`,
       });
-      onNotify('success', isAr ? 'تمت إعادة تعيين كلمة المرور' : 'Password reset successfully');
+      onNotify(
+        'success',
+        isAr
+          ? `تم إرسال رابط إعادة تعيين كلمة المرور إلى ${resetTarget.email}`
+          : `Password reset email sent to ${resetTarget.email}`
+      );
       setResetTarget(null);
-      setNewPassword('');
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : formatSupabaseError(err, lang));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setSaving(false);
     }
@@ -444,13 +345,10 @@ export function UsersAndAuditView({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setResetTarget(u);
-                setNewPassword('');
-              }}
+              onClick={() => setResetTarget(u)}
               className="p-2 min-h-[36px] min-w-[36px] rounded-lg text-slate-600 hover:bg-slate-100 hover:text-[#1E56A0] inline-flex items-center justify-center"
-              aria-label={`${isAr ? 'إعادة تعيين كلمة المرور' : 'Reset password'} ${u.email}`}
-              title={isAr ? 'إعادة تعيين كلمة المرور' : 'Reset password'}
+              aria-label={`${isAr ? 'إرسال رابط إعادة تعيين كلمة المرور' : 'Send password reset'} ${u.email}`}
+              title={isAr ? 'إرسال رابط إعادة تعيين كلمة المرور' : 'Send password reset email'}
             >
               <KeyRound className="w-4 h-4" />
             </button>
@@ -702,33 +600,40 @@ export function UsersAndAuditView({
               className="p-6 space-y-4"
             >
               {!editingUser && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {isAr ? 'البريد الإلكتروني *' : 'Email *'}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300"
-                    />
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {isAr ? 'البريد الإلكتروني *' : 'Email *'}
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {isAr ? 'كلمة المرور (8+ أحرف) *' : 'Password (8+ chars) *'}
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {isAr ? 'كلمة المرور (8+ أحرف) *' : 'Password (8+ chars) *'}
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300"
-                    />
-                  </div>
-                </div>
+                  <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                    {isAr
+                      ? 'سيقوم النظام بإرسال رابط تأكيد البريد الإلكتروني تلقائيًا إلى المستخدم عند الإنشاء لتفعيل الحساب.'
+                      : 'Firebase Auth will automatically send a verification email to the user before their first session is unlocked.'}
+                  </p>
+                </>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -830,7 +735,7 @@ export function UsersAndAuditView({
         </div>
       )}
 
-      {/* Reset Password Modal */}
+      {/* Send Password Reset Email Modal */}
       {resetTarget && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
@@ -840,7 +745,7 @@ export function UsersAndAuditView({
           <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-md w-full overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
-                {isAr ? 'إعادة تعيين كلمة المرور' : 'Reset Password'}
+                {isAr ? 'إرسال رابط إعادة تعيين كلمة المرور' : 'Send Password Reset Email'}
               </h3>
               <button
                 type="button"
@@ -851,20 +756,17 @@ export function UsersAndAuditView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleResetPassword} className="p-6 space-y-4">
-              <p className="text-xs font-mono-tabular text-slate-600">{resetTarget.email}</p>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {isAr ? 'كلمة المرور الجديدة (8 أحرف على الأقل)' : 'New Password (min 8 chars)'}
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 min-h-[40px] text-sm rounded-lg border border-slate-300"
-                />
+            <form onSubmit={handleSendPasswordReset} className="p-6 space-y-4">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-start gap-2.5">
+                <Mail className="w-4 h-4 text-[#1E56A0] shrink-0 mt-0.5" />
+                <div className="text-xs text-slate-700 space-y-1">
+                  <p className="font-mono-tabular font-bold text-slate-900">{resetTarget.email}</p>
+                  <p className="leading-relaxed">
+                    {isAr
+                      ? 'سيقوم Firebase Authentication بإرسال رابط آمن إلى هذا البريد الإلكتروني لتمكين المستخدم من تعيين كلمة مرور جديدة بنفسه.'
+                      : 'Firebase Authentication will send a secure password-reset link directly to this email address so the user can choose a new password.'}
+                  </p>
+                </div>
               </div>
               <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-200">
                 <button
@@ -879,7 +781,13 @@ export function UsersAndAuditView({
                   disabled={saving}
                   className="px-4 py-2 min-h-[40px] text-sm font-semibold rounded-lg bg-[#0F3D5E] text-white hover:bg-[#0B2D46] disabled:opacity-60"
                 >
-                  {isAr ? 'تحديث كلمة المرور' : 'Update Password'}
+                  {saving
+                    ? isAr
+                      ? 'جاري الإرسال...'
+                      : 'Sending...'
+                    : isAr
+                    ? 'إرسال الرابط'
+                    : 'Send Reset Link'}
                 </button>
               </div>
             </form>

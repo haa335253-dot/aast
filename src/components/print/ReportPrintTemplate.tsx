@@ -1,4 +1,3 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserProfile } from '../../types/erp';
 import { resolveReportPageOrientation } from '../../lib/printDocumentLogic';
 import {
@@ -67,7 +66,6 @@ export function buildReportPdfSpec(
 }
 
 interface ReportPrintModalProps {
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   reportInput: OfficialReportPrintInput;
   hospitalLogoDataUrl?: string | null;
@@ -76,7 +74,6 @@ interface ReportPrintModalProps {
 }
 
 export function ReportPrintModal({
-  supabase,
   userProfile,
   reportInput,
   hospitalLogoDataUrl,
@@ -88,7 +85,7 @@ export function ReportPrintModal({
   const canPdf = hasPermission(userProfile.role, 'export_pdf');
 
   const handlePrint = async () => {
-    await recordPrintAuditEvent(supabase, userProfile, {
+    await recordPrintAuditEvent(userProfile, {
       mode: 'print',
       docCategory: 'report',
       documentNumber: spec.docNumberValue,
@@ -100,7 +97,7 @@ export function ReportPrintModal({
   const handleExportPdf = async () => {
     try {
       const filename = await exportOfficialPdf(spec);
-      await recordPrintAuditEvent(supabase, userProfile, {
+      await recordPrintAuditEvent(userProfile, {
         mode: 'pdf',
         docCategory: 'report',
         documentNumber: spec.docNumberValue,

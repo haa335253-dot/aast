@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Item,
   ItemCategoryRecord,
@@ -35,7 +34,15 @@ import type {
 import { CATEGORY_LABELS, getCategoryLabel, type Language } from '../lib/i18n';
 import { MAIN_CATEGORIES } from '../types/erp';
 import { exportRowsToExcel } from '../lib/excelImport';
-import { extractSupabaseErrorDetails, formatSupabaseError } from '../lib/supabaseError';
+import { extractFirebaseErrorDetails, formatFirebaseError } from '../lib/firebaseError';
+import { openPrivateAttachment, uploadPrivateAttachment } from '../lib/attachments';
+import { fetchPdfImportRowsForBatch } from '../lib/erpDataService';
+import { createConfirmedItemCategory } from '../lib/erpMasterTransactions';
+import {
+  commitPdfImportBatch,
+  createPdfImportBatchWithRows,
+  markPdfImportBatchFailed,
+} from '../lib/erpWorkflowTransactions';
 import { reshapeArabicForPdf } from '../lib/printDocumentLogic';
 import {
   analyzePdfDocument,
@@ -46,7 +53,6 @@ import {
   type PdfPagePreview,
 } from '../lib/pdfExtractor';
 import {
-  chunkArray,
   detectDuplicatePdfImport,
   evaluatePdfImportSummary,
   extractRowsFromPdfPages,
@@ -59,7 +65,6 @@ import { Modal } from './ui/Modal';
 
 interface PdfImportViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   suppliers: Supplier[];
@@ -107,18 +112,8 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  const CHUNK = 0x8000;
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK)));
-  }
-  return btoa(parts.join(''));
-}
-
 export function PdfImportView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   suppliers,
@@ -512,12 +507,11 @@ export function PdfImportView({
 
     setCreatingCategory(rawCat);
     try {
-      const { error } = await supabase.rpc('create_confirmed_item_category', {
-        p_name: cleanName,
-        p_name_ar: cleanAr,
-        p_name_en: cleanName,
+      await createConfirmedItemCategory(userProfile, {
+        name: cleanName,
+        nameAr: cleanAr,
+        nameEn: cleanName,
       });
-      if (error) throw error;
 
       setRows((prev) =>
         prev.map((r) =>
@@ -532,8 +526,8 @@ export function PdfImportView({
         isAr ? `تم تأكيد وإنشاء التصنيف "${cleanAr}"` : `Confirmed new category "${cleanName}"`
       );
     } catch (err) {
-      console.error('create_confirmed_item_category failed:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('create_confirmed_item_category failed:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setCreatingCategory(null);
     }
@@ -619,143 +613,95 @@ export function PdfImportView({
     const includedRows = evaluatedRows.filter((r) => !r.excluded && r.match_status !== 'excluded');
 
     try {
-      // 1. Upload original PDF directly to Supabase Storage (protected by Storage RLS)
+      // 1. Upload original PDF directly to Spark-compatible Firestore chunk store (up to 10 MB)
       let storagePath = '';
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData.session?.user?.id;
-      if (userId) {
-        const safeName = pdfMeta.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const targetPath = `pdf-imports/${userId}/${Date.now()}_${safeName}`;
-        const pdfBlob = new Blob([pdfMeta.buffer.slice()], { type: 'application/pdf' });
-        const { error: uploadErr } = await supabase.storage
-          .from('receipt-attachments')
-          .upload(targetPath, pdfBlob, {
-            contentType: 'application/pdf',
-            upsert: false,
-          });
-        if (!uploadErr) {
-          storagePath = targetPath;
-        } else {
-          console.warn('[PDF Import Storage Upload]', uploadErr.message);
+      if (pdfMeta.fileSize <= 10 * 1024 * 1024) {
+        try {
+          const pdfBlob = new Blob([pdfMeta.buffer.slice()], { type: 'application/pdf' });
+          const uploaded = await uploadPrivateAttachment(pdfBlob, 'pdf-imports', pdfMeta.fileName);
+          storagePath = uploaded.path;
+        } catch (uploadErr) {
+          console.warn('[PDF Import Firestore Attachment]', uploadErr);
         }
       }
 
-      // 2. Insert documented pdf_import_batches record
-      setCommitProgressText(isAr ? 'جاري إنشاء مستند استيراد PDF الموثق...' : 'Creating documented PDF import batch...');
-      const actorName = isAr
-        ? userProfile.full_name_ar || userProfile.full_name_en || userProfile.email
-        : userProfile.full_name_en || userProfile.full_name_ar || userProfile.email;
-
-      const { data: batchData, error: batchErr } = await supabase
-        .from('pdf_import_batches')
-        .insert({
-          file_name: pdfMeta.fileName,
-          file_size: pdfMeta.fileSize,
-          file_hash: pdfMeta.fileHash,
-          page_count: pdfMeta.pageCount,
-          storage_path: storagePath,
-          warehouse_id: warehouseId,
-          import_mode: importMode,
-          supplier_id: importMode === 'receiving' && supplierId ? supplierId : null,
-          source_label: importMode === 'receiving' ? sourceLabel.trim() : '',
-          document_date: documentDate || new Date().toISOString().slice(0, 10),
-          extraction_method: extractionMethod,
-          total_rows: evaluatedRows.length,
-          new_items_count: summary.newItemsCount,
-          existing_matched_count: summary.existingMatchedCount,
-          excluded_count: summary.excludedCount,
-          total_quantity: summary.totalImportedQuantity,
-          status: 'pending_review',
-          notes: importNotes.trim(),
-          imported_by: userProfile.id,
-          imported_by_name: actorName,
-        })
-        .select('*')
-        .single();
-
-      if (batchErr || !batchData) {
-        console.error('Insert pdf_import_batches failed:', extractSupabaseErrorDetails(batchErr));
-        throw batchErr || new Error('Failed to create PDF import batch');
-      }
-
-      createdBatchId = (batchData as PdfImportBatch).id;
-      createdImportNumber = (batchData as PdfImportBatch).import_number;
-
-      // 3. Persist rows in batches (chunks of 100) to support large multi-page PDFs cleanly
-      const rowPayloads = evaluatedRows.map((r) => ({
-        batch_id: createdBatchId,
-        row_index: r.rowIndex,
-        pdf_page: r.pdfPage,
-        raw_text: r.rawText,
-        item_code: r.item_code.trim(),
-        barcode: r.barcode.trim(),
-        name_ar: r.name_ar.trim(),
-        name_en: r.name_en.trim(),
-        raw_category: r.raw_category.trim(),
-        mapped_category: r.mapped_category.trim(),
-        subcategory: r.subcategory.trim(),
-        unit_of_measure: r.unit_of_measure.trim(),
-        quantity: Number(r.quantity) || 0,
-        batch_number: r.batch_number.trim(),
-        expiry_date: r.expiry_date || null,
-        extra_data: r.extra_data,
-        ocr_confidence: r.ocr_confidence,
-        needs_review: r.needs_review,
-        match_status: r.excluded ? 'excluded' : r.match_status,
-        matched_item_id: r.excluded ? null : r.matched_item_id,
-        matched_by: r.excluded ? 'none' : r.matched_by,
-        row_status: r.excluded ? 'excluded' : 'pending',
-      }));
-
-      const chunks = chunkArray(rowPayloads, 100);
-      for (let i = 0; i < chunks.length; i++) {
-        setCommitProgressText(
-          isAr
-            ? `جاري حفظ دفعة الصفوف ${i + 1} من ${chunks.length}...`
-            : `Persisting row chunk ${i + 1} of ${chunks.length}...`
-        );
-        const { error: rowInsErr } = await supabase.from('pdf_import_rows').insert(chunks[i]);
-        if (rowInsErr) {
-          console.error('Insert pdf_import_rows chunk failed:', extractSupabaseErrorDetails(rowInsErr));
-          throw rowInsErr;
+      // 2. Persist documented pdf_import_batches + pdf_import_rows in Firestore
+      setCommitProgressText(
+        isAr ? 'جاري حفظ مستند استيراد PDF والصفوف...' : 'Saving documented PDF import batch and rows...'
+      );
+      const batchRes = await createPdfImportBatchWithRows(
+        userProfile,
+        {
+          batch: {
+            file_name: pdfMeta.fileName,
+            file_size: pdfMeta.fileSize,
+            file_hash: pdfMeta.fileHash,
+            page_count: pdfMeta.pageCount,
+            storage_path: storagePath,
+            warehouse_id: warehouseId,
+            import_mode: importMode,
+            supplier_id: importMode === 'receiving' && supplierId ? supplierId : null,
+            source_label: importMode === 'receiving' ? sourceLabel.trim() : '',
+            document_date: documentDate || new Date().toISOString().slice(0, 10),
+            extraction_method: extractionMethod,
+            total_rows: evaluatedRows.length,
+            new_items_count: summary.newItemsCount,
+            existing_matched_count: summary.existingMatchedCount,
+            excluded_count: summary.excludedCount,
+            total_quantity: summary.totalImportedQuantity,
+            notes: importNotes.trim(),
+          },
+          rows: evaluatedRows.map((r) => ({
+            row_index: r.rowIndex,
+            pdf_page: r.pdfPage,
+            raw_text: r.rawText,
+            item_code: r.item_code.trim(),
+            barcode: r.barcode.trim(),
+            name_ar: r.name_ar.trim(),
+            name_en: r.name_en.trim(),
+            raw_category: r.raw_category.trim(),
+            mapped_category: r.mapped_category.trim(),
+            subcategory: r.subcategory.trim(),
+            unit_of_measure: r.unit_of_measure.trim(),
+            quantity: Number(r.quantity) || 0,
+            batch_number: r.batch_number.trim(),
+            expiry_date: r.expiry_date || null,
+            extra_data: r.extra_data,
+            ocr_confidence: r.ocr_confidence,
+            needs_review: r.needs_review,
+            match_status: r.excluded ? 'excluded' : r.match_status,
+            matched_item_id: r.excluded ? null : r.matched_item_id,
+            matched_by: r.excluded ? 'none' : r.matched_by,
+            row_status: r.excluded ? 'excluded' : 'pending',
+          })),
+        },
+        (written, total) => {
+          setCommitProgressText(
+            isAr
+              ? `جاري حفظ الصفوف (${written} / ${total})...`
+              : `Persisting rows (${written} / ${total})...`
+          );
         }
-      }
+      );
 
-      // 4. Execute atomic PostgreSQL transaction RPC (all-or-nothing)
+      createdBatchId = batchRes.batch_id;
+      createdImportNumber = batchRes.import_number;
+
+      // 3. Execute atomic Firestore stock ledger commit
       setCommitProgressText(
         isAr
           ? 'جاري إنشاء الأصناف الجديدة وترحيل الحركات المخزنية ذريًا...'
-          : 'Executing atomic database commit & stock ledger movements...'
+          : 'Executing atomic Firestore commit & stock ledger movements...'
       );
-      const { data: commitData, error: commitErr } = await supabase.rpc('commit_pdf_import_batch', {
-        p_batch_id: createdBatchId,
-      });
-
-      if (commitErr) {
-        console.error('commit_pdf_import_batch failed:', extractSupabaseErrorDetails(commitErr));
-        throw commitErr;
-      }
-
-      // Fetch persisted rows with exact generated movement_number & outcome
-      const { data: savedRowsData } = await supabase
-        .from('pdf_import_rows')
-        .select('*')
-        .eq('batch_id', createdBatchId)
-        .order('row_index', { ascending: true });
-
-      const savedRows = (savedRowsData as PdfImportRowRecord[] | null) ?? [];
-      const commitObj = (commitData ?? {}) as {
-        import_number?: string;
-        linked_receipt_number?: string;
-      };
+      const commitRes = await commitPdfImportBatch(userProfile, createdBatchId);
 
       setExecutionResult({
-        importNumber: commitObj.import_number || createdImportNumber,
+        importNumber: commitRes.import_number || createdImportNumber,
         fileName: pdfMeta.fileName,
         importMode,
         status: 'completed',
-        linkedReceiptNumber: commitObj.linked_receipt_number || '',
-        rows: savedRows.map((sr) => ({
+        linkedReceiptNumber: commitRes.linked_receipt_number || '',
+        rows: commitRes.rows.map((sr) => ({
           rowIndex: sr.row_index,
           pdfPage: sr.pdf_page,
           itemCode: sr.item_code || itemsById.get(sr.matched_item_id || '')?.item_code || '-',
@@ -783,17 +729,9 @@ export function PdfImportView({
           : `PDF Import ${createdImportNumber} committed successfully (${includedRows.length} items)`
       );
     } catch (err) {
-      const readableErr = formatSupabaseError(err, lang);
-      // Mark batch failed cleanly (transaction rolled back all stock mutations!)
+      const readableErr = formatFirebaseError(err, lang);
       if (createdBatchId) {
-        await supabase
-          .from('pdf_import_batches')
-          .update({
-            status: 'failed',
-            failed_count: includedRows.length,
-            errors_summary: [{ rowIndex: 0, pdfPage: 1, itemCode: '-', message: readableErr }],
-          })
-          .eq('id', createdBatchId);
+        await markPdfImportBatchFailed(createdBatchId, includedRows.length, readableErr);
       }
 
       setExecutionResult({
@@ -850,42 +788,27 @@ export function PdfImportView({
     setHistoryRowsLoading(true);
     setHistoryDetailRows([]);
     try {
-      const { data, error } = await supabase
-        .from('pdf_import_rows')
-        .select('*, items(*)')
-        .eq('batch_id', batch.id)
-        .order('row_index', { ascending: true });
-      if (error) throw error;
-      setHistoryDetailRows((data as PdfImportRowRecord[] | null) ?? []);
+      const rowsData = await fetchPdfImportRowsForBatch(batch.id, itemsById);
+      setHistoryDetailRows(rowsData);
     } catch (err) {
-      onNotify('error', formatSupabaseError(err, lang));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setHistoryRowsLoading(false);
     }
   };
 
-  const openStoredPdfAttachment = async (storagePath: string) => {
+  const openStoredPdfAttachment = async (storagePath: string, fileName = 'document.pdf') => {
     if (!storagePath || storagePath.includes('..')) return;
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session?.user?.id) {
-        throw new Error(isAr ? 'مطلوب تسجيل الدخول أولاً' : 'Authentication required');
-      }
-      const { data, error } = await supabase.storage
-        .from('receipt-attachments')
-        .createSignedUrl(storagePath, 3600);
-      if (error || !data?.signedUrl) {
-        throw new Error(error?.message || 'Unable to generate download link');
-      }
-      const a = document.createElement('a');
-      a.href = data.signedUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      await openPrivateAttachment({
+        name: fileName,
+        path: storagePath,
+        size: 0,
+        contentType: 'application/pdf',
+        uploadedAt: '',
+      });
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Unable to open PDF');
+      onNotify('error', formatFirebaseError(err, lang));
     }
   };
 
@@ -2554,7 +2477,7 @@ export function PdfImportView({
               {historyDetailBatch.storage_path ? (
                 <button
                   type="button"
-                  onClick={() => openStoredPdfAttachment(historyDetailBatch.storage_path)}
+                  onClick={() => openStoredPdfAttachment(historyDetailBatch.storage_path, historyDetailBatch.file_name)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />

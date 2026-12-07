@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { FileText, History, Paperclip, Printer, X } from 'lucide-react';
 import type { ReceiptAttachment } from '../../types/erp';
 import type { Language } from '../../lib/i18n';
@@ -16,7 +15,6 @@ export interface DocumentMetadataItem {
 interface DocumentDetailModalProps {
   open: boolean;
   lang: Language;
-  supabase?: SupabaseClient | null;
   title: string;
   documentNumber: string;
   statusDomain: StatusBadgeDomain;
@@ -37,7 +35,6 @@ interface DocumentDetailModalProps {
 export function DocumentDetailModal({
   open,
   lang,
-  supabase,
   title,
   documentNumber,
   statusDomain,
@@ -168,7 +165,7 @@ export function DocumentDetailModal({
 
               {children}
 
-              {attachments && attachments.length > 0 && supabase && (
+              {attachments && attachments.length > 0 && (
                 <div className="rounded-xl border border-slate-200 p-4 space-y-2.5">
                   <h4 className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <Paperclip className="w-3.5 h-3.5" />
@@ -181,7 +178,7 @@ export function DocumentDetailModal({
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => openPrivateAttachment(supabase, att)}
+                        onClick={() => openPrivateAttachment(att).catch(console.error)}
                         className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#EFF6FF] hover:border-[#BFDBFE] text-xs font-medium text-slate-700 transition-colors"
                       >
                         <Paperclip className="w-3.5 h-3.5 text-[#1E56A0]" />

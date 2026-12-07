@@ -767,14 +767,12 @@ export interface PdfImportRowRecord {
 }
 
 export interface SystemStatus {
-  supabaseConfigured: boolean;
-  supabaseUrl: string | null;
-  supabaseAnonKeyPresent: boolean;
-  serviceRoleConfigured: boolean;
+  firebaseConfigured: boolean;
+  projectId: string | null;
+  firestoreDatabaseId: string | null;
+  reachable: boolean;
   schemaReady: boolean;
   hasSuperAdmin: boolean;
-  canAutoProvision: boolean;
-  missingTables: string[];
   errorMessage?: string;
 }
 

@@ -15,7 +15,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAIN_CATEGORIES,
   type AdjustmentStatus,
@@ -45,7 +44,14 @@ import { canApproveDocument, hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
 import { computeCountVariance, shouldHideBookQuantities } from '../lib/inventoryRules';
 import { uploadPrivateAttachment } from '../lib/attachments';
-import { recordAuditLog } from '../lib/auditService';
+import {
+  approveAndPostStockAdjustment,
+  approveInventoryCount,
+  createInventoryCount,
+  createStockAdjustment,
+  saveInventoryCountProgress,
+} from '../lib/erpWorkflowTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { BarcodeScannerModal } from './BarcodeTools';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
@@ -57,7 +63,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface StockCountAndAdjustmentsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   storageLocations: StorageLocation[];
@@ -75,7 +80,6 @@ interface StockCountAndAdjustmentsViewProps {
 
 export function StockCountAndAdjustmentsView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   storageLocations,
@@ -310,10 +314,6 @@ export function StockCountAndAdjustmentsView({
 
     setCreatingCount(true);
     try {
-      const { data: genNum, error: numErr } = await supabase.rpc('generate_count_number');
-      if (numErr) throw numErr;
-      const countNum = String(genNum);
-
       const scopeFilterPayload: Record<string, unknown> =
         countScope === 'category'
           ? { category: scopeCategory }
@@ -323,51 +323,25 @@ export function StockCountAndAdjustmentsView({
           ? { item_ids: scopeItemIds }
           : {};
 
-      const { data: inserted, error: insErr } = await supabase
-        .from('inventory_counts')
-        .insert({
-          count_number: countNum,
-          count_date: countDate,
-          warehouse_id: countWarehouseId,
-          scope: countScope,
-          scope_filter: scopeFilterPayload,
-          is_blind: isBlind,
-          counted_by: userProfile.id,
-          notes: countNotes.trim(),
-          status: 'in_progress',
-          created_by: userProfile.id,
-        })
-        .select()
-        .single();
-      if (insErr) throw insErr;
-
-      const linePayloads = snapshotRows.map((r) => ({
-        count_id: inserted.id,
-        ...r,
-        actual_quantity: null,
-        notes: '',
-      }));
-      const { error: lineErr } = await supabase.from('inventory_count_items').insert(linePayloads);
-      if (lineErr) throw lineErr;
-
-      await recordAuditLog(supabase, userProfile, {
-        action: 'CREATE_INVENTORY_COUNT',
-        documentType: 'inventory_count',
-        documentId: inserted.id,
-        documentNumber: countNum,
-        newValues: { scope: countScope, is_blind: isBlind, lines: linePayloads.length },
-        details: `Started physical inventory count ${countNum} (${isBlind ? 'blind' : 'standard'})`,
+      const { count_number: countNum } = await createInventoryCount(userProfile, {
+        count_date: countDate,
+        warehouse_id: countWarehouseId,
+        scope: countScope,
+        scope_filter: scopeFilterPayload,
+        is_blind: isBlind,
+        notes: countNotes.trim(),
+        lines: snapshotRows,
       });
 
       onNotify(
         'success',
-        isAr ? `تم بدء جلسة الجرد ${countNum} (${linePayloads.length} سطر)` : `Count session ${countNum} started`
+        isAr ? `تم بدء جلسة الجرد ${countNum} (${snapshotRows.length} سطر)` : `Count session ${countNum} started`
       );
       setCountModalDirty(false);
       setCountModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to create count session');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل إنشاء جلسة الجرد', en: 'Failed to create count session' }));
     } finally {
       setCreatingCount(false);
     }
@@ -391,36 +365,27 @@ export function StockCountAndAdjustmentsView({
 
     setCountActionBusy(true);
     try {
-      for (const li of countLines) {
-        if (!li.id) continue;
-        const edit = countEdits[li.id];
-        const actualNum = edit?.actual === '' ? null : Number(edit.actual);
-        const { error } = await supabase
-          .from('inventory_count_items')
-          .update({
+      const preparedLines = countLines
+        .filter((li) => Boolean(li.id))
+        .map((li) => {
+          const edit = countEdits[li.id!];
+          const actualNum = edit?.actual === '' ? null : Number(edit.actual);
+          const varianceNum =
+            actualNum === null ? null : computeCountVariance(Number(li.book_quantity), actualNum).variance;
+          return {
+            id: li.id!,
             actual_quantity: actualNum,
+            variance_quantity: varianceNum,
             notes: edit?.notes || '',
-          })
-          .eq('id', li.id);
-        if (error) throw error;
-      }
-
-      if (submitForApproval) {
-        const { error: stErr } = await supabase
-          .from('inventory_counts')
-          .update({ status: 'pending_approval' })
-          .eq('id', detailCount.id);
-        if (stErr) throw stErr;
-
-        await recordAuditLog(supabase, userProfile, {
-          action: 'SUBMIT_INVENTORY_COUNT',
-          documentType: 'inventory_count',
-          documentId: detailCount.id,
-          documentNumber: detailCount.count_number,
-          newValues: { status: 'pending_approval' },
-          details: `Submitted physical count ${detailCount.count_number} for approval`,
+          };
         });
-      }
+
+      await saveInventoryCountProgress(userProfile, {
+        count_id: detailCount.id,
+        count_number: detailCount.count_number,
+        targetStatus: submitForApproval ? 'pending_approval' : detailCount.status,
+        lines: preparedLines,
+      });
 
       onNotify(
         'success',
@@ -436,7 +401,7 @@ export function StockCountAndAdjustmentsView({
       setDetailCount(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to save count');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ نتائج الجرد', en: 'Failed to save count' }));
     } finally {
       setCountActionBusy(false);
     }
@@ -474,13 +439,8 @@ export function StockCountAndAdjustmentsView({
 
     setCountActionBusy(true);
     try {
-      const { data, error } = await supabase.rpc('approve_inventory_count', {
-        p_count_id: cnt.id,
-        p_decision: decision,
-        p_reason: reasonText.trim(),
-      });
-      if (error) throw error;
-      const adjCount = (data as { adjustments_created?: number } | null)?.adjustments_created ?? 0;
+      const data = await approveInventoryCount(userProfile, cnt.id, decision, reasonText.trim());
+      const adjCount = data.adjustments_created ?? 0;
       onNotify(
         'success',
         decision === 'approved'
@@ -495,7 +455,7 @@ export function StockCountAndAdjustmentsView({
       setDetailCount(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Count approval failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل اعتماد الجرد', en: 'Count approval failed' }));
     } finally {
       setCountActionBusy(false);
     }
@@ -559,12 +519,12 @@ export function StockCountAndAdjustmentsView({
     if (!file) return;
     setAdjUploading(true);
     try {
-      const att = await uploadPrivateAttachment(supabase, file, 'adjustments');
+      const att = await uploadPrivateAttachment(file, 'adjustments');
       setAdjAttachments((prev) => [...prev, att]);
       setAdjModalDirty(true);
       onNotify('success', isAr ? 'تم رفع المستند المرفق' : 'Document uploaded');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Upload failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل رفع المرفق', en: 'Upload failed' }));
     } finally {
       setAdjUploading(false);
       e.target.value = '';
@@ -592,40 +552,19 @@ export function StockCountAndAdjustmentsView({
 
     setSavingAdj(true);
     try {
-      const { data: genNum, error: numErr } = await supabase.rpc('generate_adjustment_number');
-      if (numErr) throw numErr;
-      const adjNum = String(genNum);
-
-      const { data: inserted, error: insErr } = await supabase
-        .from('stock_adjustments')
-        .insert({
-          adjustment_number: adjNum,
-          adjustment_date: adjDate,
-          warehouse_id: adjWarehouseId,
-          item_id: adjItemId,
-          batch_id: chosenBatch?.id || null,
-          storage_location_id: chosenBatch?.storage_location_id || null,
-          batch_number: chosenBatch?.batch_number || '',
-          expiry_date: chosenBatch?.expiry_date || null,
-          adjustment_type: adjType,
-          quantity_change: signedChange,
-          reason: adjReason.trim(),
-          supporting_document: adjDocRef.trim(),
-          attachments: adjAttachments,
-          status: 'pending_approval',
-          created_by: userProfile.id,
-        })
-        .select()
-        .single();
-      if (insErr) throw insErr;
-
-      await recordAuditLog(supabase, userProfile, {
-        action: 'CREATE_ADJUSTMENT',
-        documentType: 'stock_adjustment',
-        documentId: inserted.id,
-        documentNumber: adjNum,
-        newValues: { type: adjType, quantity_change: signedChange, reason: adjReason.trim() },
-        details: `Created stock adjustment ${adjNum} pending approval`,
+      const { adjustment_number: adjNum } = await createStockAdjustment(userProfile, {
+        adjustment_date: adjDate,
+        warehouse_id: adjWarehouseId,
+        item_id: adjItemId,
+        batch_id: chosenBatch?.id || null,
+        storage_location_id: chosenBatch?.storage_location_id || null,
+        batch_number: chosenBatch?.batch_number || '',
+        expiry_date: chosenBatch?.expiry_date || null,
+        adjustment_type: adjType,
+        quantity_change: signedChange,
+        reason: adjReason.trim(),
+        supporting_document: adjDocRef.trim(),
+        attachments: adjAttachments,
       });
 
       onNotify(
@@ -638,7 +577,7 @@ export function StockCountAndAdjustmentsView({
       setAdjModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to create adjustment');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل إنشاء التسوية', en: 'Failed to create adjustment' }));
     } finally {
       setSavingAdj(false);
     }
@@ -675,12 +614,7 @@ export function StockCountAndAdjustmentsView({
 
     setAdjActionBusy(true);
     try {
-      const { error } = await supabase.rpc('approve_and_post_stock_adjustment', {
-        p_adjustment_id: adj.id,
-        p_decision: decision,
-        p_reason: reasonText.trim(),
-      });
-      if (error) throw error;
+      await approveAndPostStockAdjustment(userProfile, adj, decision, reasonText.trim());
       onNotify(
         'success',
         decision === 'approved'
@@ -695,7 +629,7 @@ export function StockCountAndAdjustmentsView({
       setDetailAdj(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Adjustment approval failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل اعتماد التسوية', en: 'Adjustment approval failed' }));
     } finally {
       setAdjActionBusy(false);
     }
@@ -1979,7 +1913,6 @@ export function StockCountAndAdjustmentsView({
         <DocumentDetailModal
           open={Boolean(detailAdj)}
           lang={lang}
-          supabase={supabase}
           title={isAr ? 'مستند تسوية مخزنية' : 'Stock Adjustment Voucher'}
           documentNumber={detailAdj.adjustment_number}
           statusDomain="adjustment"
@@ -2141,7 +2074,6 @@ export function StockCountAndAdjustmentsView({
 
       {printCount && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}
@@ -2152,7 +2084,6 @@ export function StockCountAndAdjustmentsView({
 
       {printAdj && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}

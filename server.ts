@@ -2,12 +2,6 @@ import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import {
-  getServerSupabaseEnv,
-  handleCreateUser,
-  handleResetUserPassword,
-  handleUpdateUser,
-} from './api/_lib/adminUsers.ts';
 
 dotenv.config();
 
@@ -20,31 +14,6 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
-  });
-
-  // Public runtime client config (ONLY URL & Anon Key - NEVER service role key)
-  app.get('/api/system/client-config', (_req, res) => {
-    const { supabaseUrl, anonKey } = getServerSupabaseEnv();
-    res.json({
-      supabaseUrl: supabaseUrl || null,
-      supabaseAnonKey: anonKey || null,
-    });
-  });
-
-  // Elevated User Management APIs (Super Admin only, verified via JWT + server service_role key)
-  app.post('/api/users', async (req, res) => {
-    const result = await handleCreateUser(req.headers.authorization, req.body);
-    res.status(result.status).json(result.body);
-  });
-
-  app.patch('/api/users/:id', async (req, res) => {
-    const result = await handleUpdateUser(req.headers.authorization, req.params.id, req.body);
-    res.status(result.status).json(result.body);
-  });
-
-  app.post('/api/users/:id/reset-password', async (req, res) => {
-    const result = await handleResetUserPassword(req.headers.authorization, req.params.id, req.body);
-    res.status(result.status).json(result.body);
   });
 
   // Serve Vite or built static assets

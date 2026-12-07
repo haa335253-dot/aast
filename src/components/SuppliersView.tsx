@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, Plus, Power, X } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EntityStatus, Supplier, UserProfile } from '../types/erp';
 import { UI_TEXT, type Language } from '../lib/i18n';
 import { hasPermission } from '../lib/permissions';
-import { recordAuditLog } from '../lib/auditService';
+import { saveSupplier, toggleSupplierStatus } from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
@@ -12,7 +12,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface SuppliersViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   suppliers: Supplier[];
   navigationIntent?: NavigationIntent | null;
@@ -22,7 +21,6 @@ interface SuppliersViewProps {
 
 export function SuppliersView({
   lang,
-  supabase,
   userProfile,
   suppliers,
   navigationIntent,
@@ -131,7 +129,8 @@ export function SuppliersView({
 
     setSaving(true);
     try {
-      const payload = {
+      await saveSupplier(userProfile, {
+        id: editing?.id,
         supplier_code: cleanCode,
         name: name.trim(),
         contact_person: contactPerson.trim(),
@@ -140,42 +139,18 @@ export function SuppliersView({
         address: address.trim(),
         notes: notes.trim(),
         status,
-      };
-      if (editing) {
-        const { error } = await supabase.from('suppliers').update(payload).eq('id', editing.id);
-        if (error) throw error;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'UPDATE_SUPPLIER',
-          documentType: 'supplier',
-          documentId: editing.id,
-          documentNumber: cleanCode,
-          oldValues: editing as unknown as Record<string, unknown>,
-          newValues: payload,
-          details: `Updated supplier ${cleanCode}`,
-        });
-        onNotify('success', isAr ? 'تم تحديث بيانات المورد' : 'Supplier updated');
-      } else {
-        const { data, error } = await supabase
-          .from('suppliers')
-          .insert({ ...payload, created_by: userProfile.id })
-          .select()
-          .single();
-        if (error) throw error;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'CREATE_SUPPLIER',
-          documentType: 'supplier',
-          documentId: data?.id,
-          documentNumber: cleanCode,
-          newValues: payload,
-          details: `Created supplier ${cleanCode}`,
-        });
-        onNotify('success', isAr ? 'تمت إضافة المورد بنجاح' : 'Supplier created');
-      }
+      });
+      onNotify(
+        'success',
+        editing
+          ? isAr ? 'تم تحديث بيانات المورد' : 'Supplier updated'
+          : isAr ? 'تمت إضافة المورد بنجاح' : 'Supplier created'
+      );
       setIsDirty(false);
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Save failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ المورد', en: 'Save failed' }));
     } finally {
       setSaving(false);
     }
@@ -183,29 +158,14 @@ export function SuppliersView({
 
   const confirmToggleStatus = async () => {
     if (!canManage || !toggleTarget) return;
-    const s = toggleTarget;
-    const nextStatus: EntityStatus = s.status === 'active' ? 'inactive' : 'active';
     setToggling(true);
     try {
-      const { error } = await supabase
-        .from('suppliers')
-        .update({ status: nextStatus })
-        .eq('id', s.id);
-      if (error) throw error;
-      await recordAuditLog(supabase, userProfile, {
-        action: nextStatus === 'active' ? 'ACTIVATE_SUPPLIER' : 'DEACTIVATE_SUPPLIER',
-        documentType: 'supplier',
-        documentId: s.id,
-        documentNumber: s.supplier_code,
-        oldValues: { status: s.status },
-        newValues: { status: nextStatus },
-        details: `Changed supplier ${s.supplier_code} status to ${nextStatus}`,
-      });
+      await toggleSupplierStatus(userProfile, toggleTarget);
       onNotify('success', isAr ? 'تم تحديث حالة المورد' : 'Supplier status updated');
       setToggleTarget(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Update failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل تحديث الحالة', en: 'Update failed' }));
     } finally {
       setToggling(false);
     }

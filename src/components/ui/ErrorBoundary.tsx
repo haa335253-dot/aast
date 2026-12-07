@@ -1,18 +1,29 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { extractFirebaseErrorDetails, formatFirebaseError } from '../../lib/firebaseError';
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  friendlyMessage: string;
 }
 
 export class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   ErrorBoundaryState
 > {
-  state: ErrorBoundaryState = { hasError: false };
+  state: ErrorBoundaryState = { hasError: false, friendlyMessage: '' };
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const isAr =
+      typeof document !== 'undefined' ? document.documentElement.lang !== 'en' : true;
+    const details = extractFirebaseErrorDetails(error);
+    const hasStructured = Boolean(details.path || details.code || details.operationType);
+    return {
+      hasError: true,
+      friendlyMessage: hasStructured
+        ? formatFirebaseError(error, isAr ? 'ar' : 'en')
+        : '',
+    };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
@@ -48,9 +59,10 @@ export class ErrorBoundary extends React.Component<
                   : 'An Unexpected Interface Error Occurred'}
               </h1>
               <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                {isAr
-                  ? 'لم تتأثر بياناتك المحفوظة في قاعدة البيانات. يمكنك إعادة تحميل الصفحة للمتابعة بأمان.'
-                  : 'Your saved database records were not affected. Reload the page to continue safely.'}
+                {this.state.friendlyMessage ||
+                  (isAr
+                    ? 'لم تتأثر بياناتك المحفوظة في قاعدة البيانات. يمكنك إعادة تحميل الصفحة للمتابعة بأمان.'
+                    : 'Your saved database records were not affected. Reload the page to continue safely.')}
               </p>
             </div>
           </div>

@@ -17,7 +17,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAIN_CATEGORIES,
   type EntityStatus,
@@ -43,7 +42,6 @@ import {
   type Language,
 } from '../lib/i18n';
 import { hasPermission } from '../lib/permissions';
-import { recordAuditLog } from '../lib/auditService';
 import { buildItemCardLedger, getExpiryStatus } from '../lib/inventoryRules';
 import {
   computeItemStockSummary,
@@ -51,7 +49,13 @@ import {
   type ItemStockStatus,
   type NavigationIntent,
 } from '../lib/erpUiLogic';
-import { formatSupabaseError } from '../lib/supabaseError';
+import { formatFirebaseError } from '../lib/firebaseError';
+import {
+  createItemWithOpeningBalance,
+  quickAddItemStock as quickAddItemStockTx,
+  toggleItemStatus,
+  updateItemAndUnits,
+} from '../lib/erpMasterTransactions';
 import { openPrivateAttachment, uploadPrivateAttachment } from '../lib/attachments';
 import { BarcodeLabelModal, BarcodeScannerModal, type PrintableBarcodeEntry } from './BarcodeTools';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
@@ -60,7 +64,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface ItemsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   items: Item[];
   balances?: InventoryBalance[];
@@ -98,7 +101,6 @@ function todayIso(): string {
 
 export function ItemsView({
   lang,
-  supabase,
   userProfile,
   items,
   balances = [],
@@ -471,68 +473,45 @@ export function ItemsView({
         }));
 
       if (editing) {
-        const { error } = await supabase.from('items').update(payload).eq('id', editing.id);
-        if (error) throw error;
-
-        await supabase.from('item_units').delete().eq('item_id', editing.id);
-        const unitRows = [
-          {
-            item_id: editing.id,
-            unit_name: unitOfMeasure.trim(),
-            conversion_factor: 1,
-            barcode: barcode.trim(),
-            is_default: true,
-          },
-          ...preparedExtraUnits.map((u) => ({
-            item_id: editing.id,
-            unit_name: u.unit_name,
-            conversion_factor: u.conversion_factor,
-            barcode: u.barcode,
-            is_default: false,
-          })),
-        ];
-        const { error: uErr } = await supabase.from('item_units').insert(unitRows);
-        if (uErr) throw uErr;
-
-        await recordAuditLog(supabase, userProfile, {
-          action: 'UPDATE_ITEM',
-          documentType: 'item',
-          documentId: editing.id,
-          documentNumber: cleanCode,
-          oldValues: editing as unknown as Record<string, unknown>,
-          newValues: payload,
-          details: `Updated item master ${cleanCode}`,
-        });
-
+        await updateItemAndUnits(
+          userProfile,
+          editing,
+          payload,
+          [
+            {
+              unit_name: unitOfMeasure.trim(),
+              conversion_factor: 1,
+              barcode: barcode.trim(),
+              is_default: true,
+            },
+            ...preparedExtraUnits,
+          ]
+        );
         onNotify('success', isAr ? 'تم تحديث بيانات الصنف بنجاح' : 'Item updated successfully');
       } else {
         const selectedExtraUnit = preparedExtraUnits.find((u) => u.unit_name === openUnit);
         const openCf = selectedExtraUnit ? selectedExtraUnit.conversion_factor : 1;
 
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc(
-          'create_item_with_opening_balance',
-          {
-            p_item: payload,
-            p_units: preparedExtraUnits,
-            p_opening:
-              openQtyNum > 0
-                ? {
-                    quantity: openQtyNum,
-                    conversion_factor: openCf,
-                    warehouse_id: openWarehouseId || defaultWarehouseId || null,
-                    storage_location_id: openLocationId || null,
-                    batch_number: openBatch.trim(),
-                    production_date: openProdDate || null,
-                    expiry_date: openExpiry || null,
-                    document_reference: openDocRef.trim() || `OPEN-${cleanCode}`,
-                    notes: openNotes.trim(),
-                  }
-                : null,
-          }
-        );
-        if (rpcErr) throw rpcErr;
+        const rpcRes = await createItemWithOpeningBalance(userProfile, {
+          item: payload,
+          units: preparedExtraUnits,
+          opening:
+            openQtyNum > 0
+              ? {
+                  quantity: openQtyNum,
+                  conversion_factor: openCf,
+                  warehouse_id: openWarehouseId || defaultWarehouseId || null,
+                  storage_location_id: openLocationId || null,
+                  batch_number: openBatch.trim(),
+                  production_date: openProdDate || null,
+                  expiry_date: openExpiry || null,
+                  document_reference: openDocRef.trim() || `OPEN-${cleanCode}`,
+                  notes: openNotes.trim(),
+                }
+              : null,
+        });
 
-        const postedQty = Number((rpcRes as { opening_quantity_posted?: number } | null)?.opening_quantity_posted ?? 0);
+        const postedQty = Number(rpcRes.opening_quantity_posted ?? 0);
         onNotify(
           'success',
           postedQty > 0
@@ -549,7 +528,7 @@ export function ItemsView({
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
-      const msg = formatSupabaseError(err, lang, {
+      const msg = formatFirebaseError(err, lang, {
         ar: 'فشل حفظ بيانات الصنف.',
         en: 'Failed to save item.',
       });
@@ -565,11 +544,11 @@ export function ItemsView({
     if (!file) return;
     setQaUploading(true);
     try {
-      const att = await uploadPrivateAttachment(supabase, file, 'receipts');
+      const att = await uploadPrivateAttachment(file, 'receipts');
       setQaAttachments((prev) => [...prev, att]);
       onNotify('success', isAr ? 'تم رفع المرفق بنجاح' : 'Attachment uploaded');
     } catch (err) {
-      const msg = formatSupabaseError(err, lang, {
+      const msg = formatFirebaseError(err, lang, {
         ar: 'فشل رفع المرفق.',
         en: 'Attachment upload failed.',
       });
@@ -628,31 +607,30 @@ export function ItemsView({
 
     setQaSaving(true);
     try {
-      const { data: rpcData, error } = await supabase.rpc('quick_add_item_stock', {
-        p_warehouse_id: targetWh,
-        p_item_id: quickAddItem.id,
-        p_quantity: qtyNum,
-        p_unit: chosenUnit.unit_name,
-        p_conversion_factor: chosenUnit.conversion_factor,
-        p_supplier_id: qaSourceType === 'supplier' && qaSupplierId ? qaSupplierId : null,
-        p_source_label:
+      const rpcData = await quickAddItemStockTx(userProfile, {
+        warehouse_id: targetWh,
+        item_id: quickAddItem.id,
+        quantity: qtyNum,
+        unit: chosenUnit.unit_name,
+        conversion_factor: chosenUnit.conversion_factor,
+        supplier_id: qaSourceType === 'supplier' && qaSupplierId ? qaSupplierId : null,
+        source_label:
           qaSourceType === 'custom'
             ? qaSourceLabel.trim()
             : qaSupplierId
               ? suppliers.find((s) => s.id === qaSupplierId)?.name || ''
               : qaSourceLabel.trim(),
-        p_reference_number: qaRefNum.trim(),
-        p_batch_number: qaBatch.trim(),
-        p_production_date: qaProdDate || null,
-        p_expiry_date: qaExpiry || null,
-        p_storage_location_id: qaLocationId || null,
-        p_receipt_date: qaDate || todayIso(),
-        p_notes: qaNotes.trim(),
-        p_attachments: qaAttachments,
+        reference_number: qaRefNum.trim(),
+        batch_number: qaBatch.trim(),
+        production_date: qaProdDate || null,
+        expiry_date: qaExpiry || null,
+        storage_location_id: qaLocationId || null,
+        receipt_date: qaDate || todayIso(),
+        notes: qaNotes.trim(),
+        attachments: qaAttachments,
       });
-      if (error) throw error;
 
-      const receiptNum = (rpcData as { receipt_number?: string } | null)?.receipt_number || '';
+      const receiptNum = rpcData.receipt_number || '';
       onNotify(
         'success',
         isAr
@@ -662,7 +640,7 @@ export function ItemsView({
       setQuickAddItem(null);
       await onRefresh();
     } catch (err) {
-      const msg = formatSupabaseError(err, lang, {
+      const msg = formatFirebaseError(err, lang, {
         ar: 'فشل إضافة الكمية إلى المخزون.',
         en: 'Failed to add stock quantity.',
       });
@@ -675,31 +653,16 @@ export function ItemsView({
 
   const handleConfirmToggleStatus = async () => {
     if (!canManage || !statusToggleTarget) return;
-    const nextStatus: EntityStatus =
-      statusToggleTarget.status === 'active' ? 'inactive' : 'active';
     setTogglingStatus(true);
     try {
-      const { error } = await supabase
-        .from('items')
-        .update({ status: nextStatus })
-        .eq('id', statusToggleTarget.id);
-      if (error) throw error;
-      await recordAuditLog(supabase, userProfile, {
-        action: nextStatus === 'active' ? 'ACTIVATE_ITEM' : 'DEACTIVATE_ITEM',
-        documentType: 'item',
-        documentId: statusToggleTarget.id,
-        documentNumber: statusToggleTarget.item_code,
-        oldValues: { status: statusToggleTarget.status },
-        newValues: { status: nextStatus },
-        details: `Changed item ${statusToggleTarget.item_code} status to ${nextStatus}`,
-      });
+      await toggleItemStatus(userProfile, statusToggleTarget);
       onNotify('success', isAr ? 'تم تحديث حالة الصنف' : 'Item status updated');
       setStatusToggleTarget(null);
       await onRefresh();
     } catch (err) {
       onNotify(
         'error',
-        formatSupabaseError(err, lang, {
+        formatFirebaseError(err, lang, {
           ar: 'فشل تحديث حالة الصنف',
           en: 'Status update failed',
         })
@@ -1302,7 +1265,7 @@ export function ItemsView({
                           <button
                             key={idx}
                             type="button"
-                            onClick={() => openPrivateAttachment(supabase, entry.att)}
+                            onClick={() => openPrivateAttachment(entry.att)}
                             className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-[#EFF6FF] text-xs font-medium text-slate-700"
                           >
                             <Paperclip className="w-3.5 h-3.5 text-[#1E56A0]" />

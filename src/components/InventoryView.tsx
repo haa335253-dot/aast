@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Layers, MapPin, Plus, Printer, X } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAIN_CATEGORIES,
   type InventoryBalance,
@@ -23,7 +22,8 @@ import {
 import { getExpiryStatus, sortBatchesFEFO } from '../lib/inventoryRules';
 import { hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
-import { recordAuditLog } from '../lib/auditService';
+import { saveStorageLocation } from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
@@ -31,7 +31,6 @@ import { StatusBadge } from './ui/StatusBadge';
 
 interface InventoryViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   storageLocations: StorageLocation[];
@@ -57,7 +56,6 @@ interface InventoryBalanceRow {
 
 export function InventoryView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   storageLocations,
@@ -225,7 +223,7 @@ export function InventoryView({
     }
     setSavingLoc(true);
     try {
-      const payload = {
+      await saveStorageLocation(userProfile, {
         warehouse_id: whId,
         location_code: locCode.trim().toUpperCase(),
         zone: zone.trim(),
@@ -235,20 +233,6 @@ export function InventoryView({
         storage_condition: condition,
         description: locDesc.trim(),
         status: 'active',
-      };
-      const { data, error } = await supabase
-        .from('storage_locations')
-        .insert(payload)
-        .select()
-        .single();
-      if (error) throw error;
-      await recordAuditLog(supabase, userProfile, {
-        action: 'CREATE_STORAGE_LOCATION',
-        documentType: 'storage_location',
-        documentId: data?.id,
-        documentNumber: payload.location_code,
-        newValues: payload,
-        details: `Created storage location ${payload.location_code}`,
       });
       onNotify('success', isAr ? 'تمت إضافة موقع التخزين بنجاح' : 'Storage location added');
       setLocModalOpen(false);
@@ -260,7 +244,13 @@ export function InventoryView({
       setLocDesc('');
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Failed to create location');
+      onNotify(
+        'error',
+        formatFirebaseError(err, lang, {
+          ar: 'فشل إضافة موقع التخزين',
+          en: 'Failed to create location',
+        })
+      );
     } finally {
       setSavingLoc(false);
     }
@@ -863,7 +853,6 @@ export function InventoryView({
 
       {printMovement && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}

@@ -11,7 +11,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Department,
   Item,
@@ -33,7 +32,8 @@ import {
 import { hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
 import { validateReturnInspection } from '../lib/inventoryRules';
-import { recordAuditLog } from '../lib/auditService';
+import { createStockReturn, inspectStockReturn } from '../lib/erpWorkflowTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { BarcodeScannerModal } from './BarcodeTools';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
@@ -45,7 +45,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface ReturnsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   storageLocations: StorageLocation[];
@@ -76,7 +75,6 @@ function emptyReturnLine(): StockReturnItem {
 
 export function ReturnsView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   storageLocations,
@@ -273,53 +271,26 @@ export function ReturnsView({
 
     setSaving(true);
     try {
-      const { data: genNum, error: numErr } = await supabase.rpc('generate_return_number');
-      if (numErr) throw numErr;
-      const retNum = String(genNum);
       const linkedIssue = postedIssues.find((i) => i.id === originalIssueId);
-
-      const { data: inserted, error: insErr } = await supabase
-        .from('stock_returns')
-        .insert({
-          return_number: retNum,
-          return_date: returnDate,
-          warehouse_id: warehouseId,
-          department_id: departmentId,
-          original_issue_id: originalIssueId || null,
-          original_issue_number: linkedIssue?.issue_number || '',
-          returned_by_name: returnedByName.trim(),
-          received_by: userProfile.id,
-          return_reason: returnReason.trim(),
-          notes: notes.trim(),
-          status: 'pending_inspection',
-          created_by: userProfile.id,
-        })
-        .select()
-        .single();
-      if (insErr) throw insErr;
-
-      const payload = validLines.map((l) => ({
-        return_id: inserted.id,
-        item_id: l.item_id,
-        storage_location_id: l.storage_location_id || null,
-        unit: l.unit,
-        conversion_factor: Number(l.conversion_factor || 1),
-        quantity: Number(l.quantity),
-        batch_number: l.batch_number.trim(),
-        expiry_date: l.expiry_date || null,
-        condition: l.condition,
-        inspection_result: 'pending',
-      }));
-      const { error: lineErr } = await supabase.from('stock_return_items').insert(payload);
-      if (lineErr) throw lineErr;
-
-      await recordAuditLog(supabase, userProfile, {
-        action: 'CREATE_RETURN',
-        documentType: 'stock_return',
-        documentId: inserted.id,
-        documentNumber: retNum,
-        newValues: { department_id: departmentId, lines: payload.length, reason: returnReason.trim() },
-        details: `Created department return ${retNum} pending inspection`,
+      const { return_number: retNum } = await createStockReturn(userProfile, {
+        return_date: returnDate,
+        warehouse_id: warehouseId,
+        department_id: departmentId,
+        original_issue_id: originalIssueId || null,
+        original_issue_number: linkedIssue?.issue_number || '',
+        returned_by_name: returnedByName.trim(),
+        return_reason: returnReason.trim(),
+        notes: notes.trim(),
+        lines: validLines.map((l) => ({
+          item_id: l.item_id,
+          storage_location_id: l.storage_location_id || null,
+          unit: l.unit,
+          conversion_factor: Number(l.conversion_factor || 1),
+          quantity: Number(l.quantity),
+          batch_number: l.batch_number.trim(),
+          expiry_date: l.expiry_date || null,
+          condition: l.condition,
+        })),
       });
 
       onNotify(
@@ -332,7 +303,7 @@ export function ReturnsView({
       setFormOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Save return failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ المرتجع', en: 'Save return failed' }));
     } finally {
       setSaving(false);
     }
@@ -368,12 +339,7 @@ export function ReturnsView({
 
     setInspectBusy(true);
     try {
-      const { error } = await supabase.rpc('inspect_stock_return', {
-        p_return_id: ret.id,
-        p_decision: decision,
-        p_reason: reasonText.trim(),
-      });
-      if (error) throw error;
+      await inspectStockReturn(userProfile, ret.id, decision, reasonText.trim());
 
       onNotify(
         'success',
@@ -385,7 +351,7 @@ export function ReturnsView({
       setDetailReturn(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Inspection failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل اعتماد نتيجة الفحص', en: 'Inspection failed' }));
     } finally {
       setInspectBusy(false);
     }
@@ -1018,7 +984,6 @@ export function ReturnsView({
         <DocumentDetailModal
           open={Boolean(detailReturn)}
           lang={lang}
-          supabase={supabase}
           title={isAr ? 'مستند مرتجع مخزني من قسم' : 'Department Stock Return'}
           documentNumber={detailReturn.return_number}
           statusDomain="return"
@@ -1212,7 +1177,6 @@ export function ReturnsView({
 
       {printReturn && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}

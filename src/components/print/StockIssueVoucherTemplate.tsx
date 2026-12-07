@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   InventoryBalance,
   IssueRequest,
@@ -19,7 +18,6 @@ import { OfficialDocumentHeader } from './OfficialDocumentHeader';
 import { OfficialPrintLayout } from './OfficialPrintLayout';
 
 interface StockIssueVoucherModalProps {
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   issue: StockIssue;
   issueRequest?: IssueRequest | null;
@@ -33,7 +31,6 @@ interface StockIssueVoucherModalProps {
 }
 
 export function StockIssueVoucherModal({
-  supabase,
   userProfile,
   issue,
   issueRequest,
@@ -65,7 +62,7 @@ export function StockIssueVoucherModal({
   );
 
   const handlePrint = async () => {
-    await recordPrintAuditEvent(supabase, userProfile, {
+    await recordPrintAuditEvent(userProfile, {
       mode: issue.status === 'posted' || issue.status === 'partially_issued' ? 'reprint' : 'print',
       docCategory: 'stock_issue',
       documentId: issue.id,
@@ -79,7 +76,7 @@ export function StockIssueVoucherModal({
     try {
       const spec = buildIssueVoucherPdfSpec(model, hospitalLogoDataUrl);
       const filename = await exportOfficialPdf(spec);
-      await recordPrintAuditEvent(supabase, userProfile, {
+      await recordPrintAuditEvent(userProfile, {
         mode: 'pdf',
         docCategory: 'stock_issue',
         documentId: issue.id,

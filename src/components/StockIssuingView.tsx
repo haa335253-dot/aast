@@ -12,7 +12,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Department,
   InventoryBalance,
@@ -31,7 +30,12 @@ import { hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
 import { getExpiryStatus, sortBatchesFEFO } from '../lib/inventoryRules';
 import { validateDirectIssueLines, type NavigationIntent } from '../lib/erpUiLogic';
-import { extractSupabaseErrorDetails, formatSupabaseError } from '../lib/supabaseError';
+import {
+  cancelStockIssueDraft,
+  postStockIssue,
+  saveAndPostStockIssue as saveAndPostStockIssueTx,
+} from '../lib/erpWorkflowTransactions';
+import { extractFirebaseErrorDetails, formatFirebaseError } from '../lib/firebaseError';
 import { BarcodeScannerModal } from './BarcodeTools';
 import { SignaturePad } from './SignaturePad';
 import { StockIssueVoucherModal } from './print/StockIssueVoucherTemplate';
@@ -43,7 +47,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface StockIssuingViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   departments: Department[];
@@ -80,7 +83,6 @@ function emptyIssueLine(): StockIssueItem {
 
 export function StockIssuingView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   departments,
@@ -130,7 +132,6 @@ export function StockIssuingView({
 
   const [detailIssue, setDetailIssue] = useState<StockIssue | null>(null);
   const [printVoucherIssue, setPrintVoucherIssue] = useState<StockIssue | null>(null);
-  const [extraMovements, setExtraMovements] = useState<StockMovement[]>([]);
   const [postingId, setPostingId] = useState<string | null>(null);
   const [confirmPostIssue, setConfirmPostIssue] = useState<StockIssue | null>(null);
   const [confirmCancelDraft, setConfirmCancelDraft] = useState<StockIssue | null>(null);
@@ -150,27 +151,7 @@ export function StockIssuingView({
     }
   }, [navigationIntent, stockIssues]);
 
-  const combinedMovements = useMemo(() => {
-    if (extraMovements.length === 0) return movements;
-    const map = new Map(movements.map((m) => [m.id, m]));
-    for (const m of extraMovements) map.set(m.id, m);
-    return Array.from(map.values());
-  }, [movements, extraMovements]);
-
-  const openOfficialVoucher = async (iss: StockIssue) => {
-    if (iss.status === 'posted' || iss.status === 'partially_issued') {
-      const hasLoadedMoves = combinedMovements.some((m) => m.reference_id === iss.id);
-      if (!hasLoadedMoves) {
-        const { data } = await supabase
-          .from('stock_movements')
-          .select('*, items(*), storage_locations(*), departments(*)')
-          .eq('reference_id', iss.id)
-          .order('created_at', { ascending: true });
-        if (data && data.length > 0) {
-          setExtraMovements(data as StockMovement[]);
-        }
-      }
-    }
+  const openOfficialVoucher = (iss: StockIssue) => {
     setPrintVoucherIssue(iss);
   };
 
@@ -451,33 +432,25 @@ export function StockIssuingView({
         };
       });
 
-      const { data, error } = await supabase.rpc('save_and_post_stock_issue', {
-        p_issue_id: editingIssue?.id ?? null,
-        p_issue_type: issueMode,
-        p_issue_date: issueDate,
-        p_warehouse_id: warehouseId,
-        p_department_id: departmentId,
-        p_issue_request_id: issueMode === 'request_based' ? selectedRequestId : null,
-        p_delivered_by_name: deliveredByName.trim(),
-        p_recipient_name: recipientName.trim(),
-        p_recipient_employee_id: recipientEmployeeId.trim(),
-        p_recipient_signature: recipientSignature,
-        p_reference_number: referenceNumber.trim(),
-        p_purpose: purpose.trim(),
-        p_notes: notes.trim(),
-        p_post_now: postImmediately,
-        p_lines: linePayloads,
+      const data = await saveAndPostStockIssueTx(userProfile, {
+        issue_id: editingIssue?.id ?? null,
+        issue_type: issueMode,
+        issue_date: issueDate,
+        warehouse_id: warehouseId,
+        department_id: departmentId,
+        issue_request_id: issueMode === 'request_based' ? selectedRequestId : null,
+        delivered_by_name: deliveredByName.trim(),
+        recipient_name: recipientName.trim(),
+        recipient_employee_id: recipientEmployeeId.trim(),
+        recipient_signature: recipientSignature,
+        reference_number: referenceNumber.trim(),
+        purpose: purpose.trim(),
+        notes: notes.trim(),
+        post_now: postImmediately,
+        lines: linePayloads,
       });
 
-      if (error) {
-        console.error('save_and_post_stock_issue failed:', extractSupabaseErrorDetails(error));
-        throw error;
-      }
-
-      const savedNum =
-        data && typeof data === 'object' && 'issue_number' in data
-          ? String((data as { issue_number: string }).issue_number)
-          : editingIssue?.issue_number || '';
+      const savedNum = data.issue_number || editingIssue?.issue_number || '';
 
       onNotify(
         'success',
@@ -495,8 +468,8 @@ export function StockIssuingView({
       setEditingIssue(null);
       await onRefresh();
     } catch (err) {
-      console.error('Stock issue save/post failed:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('Stock issue save/post failed:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setSaving(false);
     }
@@ -505,18 +478,14 @@ export function StockIssuingView({
   const handlePostDraft = async (issue: StockIssue) => {
     setPostingId(issue.id);
     try {
-      const { error } = await supabase.rpc('post_stock_issue', { p_issue_id: issue.id });
-      if (error) {
-        console.error('post_stock_issue failed:', extractSupabaseErrorDetails(error));
-        throw error;
-      }
+      await postStockIssue(userProfile, issue);
       onNotify('success', isAr ? `تم ترحيل إذن الصرف ${issue.issue_number}` : `Issue ${issue.issue_number} posted`);
       setConfirmPostIssue(null);
       setDetailIssue(null);
       await onRefresh();
     } catch (err) {
-      console.error('Post draft failed:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('Post draft failed:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setPostingId(null);
     }
@@ -525,21 +494,14 @@ export function StockIssuingView({
   const handleCancelDraft = async (issue: StockIssue, reason: string) => {
     setCancellingId(issue.id);
     try {
-      const { error } = await supabase.rpc('cancel_stock_issue_draft', {
-        p_issue_id: issue.id,
-        p_reason: reason.trim(),
-      });
-      if (error) {
-        console.error('cancel_stock_issue_draft failed:', extractSupabaseErrorDetails(error));
-        throw error;
-      }
+      await cancelStockIssueDraft(userProfile, issue.id, reason.trim());
       onNotify('success', isAr ? `تم إلغاء المسودة ${issue.issue_number}` : `Draft ${issue.issue_number} cancelled`);
       setConfirmCancelDraft(null);
       setDetailIssue(null);
       await onRefresh();
     } catch (err) {
-      console.error('Cancel draft failed:', extractSupabaseErrorDetails(err));
-      onNotify('error', formatSupabaseError(err, lang));
+      console.error('Cancel draft failed:', extractFirebaseErrorDetails(err));
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setCancellingId(null);
     }
@@ -1305,7 +1267,6 @@ export function StockIssuingView({
         <DocumentDetailModal
           open={Boolean(detailIssue)}
           lang={lang}
-          supabase={supabase}
           title={isAr ? 'إذن صرف مخزني رسمي' : 'Stock Issue Voucher'}
           documentNumber={detailIssue.issue_number}
           statusDomain="stock_issue"
@@ -1507,7 +1468,6 @@ export function StockIssuingView({
 
       {printVoucherIssue && (
         <StockIssueVoucherModal
-          supabase={supabase}
           userProfile={userProfile}
           issue={printVoucherIssue}
           issueRequest={
@@ -1516,7 +1476,7 @@ export function StockIssuingView({
               : null
           }
           itemsMap={itemsMap}
-          movements={combinedMovements}
+          movements={movements}
           balances={balances}
           usersMap={usersMap}
           hospitalLogoDataUrl={hospitalLogoDataUrl}

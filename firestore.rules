@@ -1,0 +1,1625 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'haa335253@gmail.com';
+    }
+
+    function userProfilePath(uid) {
+      return /databases/$(database)/documents/user_profiles/$(uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userProfilePath(request.auth.uid));
+    }
+
+    function currentProfile() {
+      return get(userProfilePath(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isVerifiedUser() && hasProfile() && currentProfile().is_active == true;
+    }
+
+    function currentRole() {
+      return currentProfile().role;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdminEmail() || (isActiveUser() && currentRole() == 'super_admin');
+    }
+
+    function isManagerOrAdmin() {
+      return isBootstrappedAdminEmail() || (isActiveUser() && currentRole() in ['super_admin', 'warehouse_manager']);
+    }
+
+    function isWarehouseStaff() {
+      return isBootstrappedAdminEmail() || (isActiveUser() && currentRole() in ['super_admin', 'warehouse_manager', 'storekeeper']);
+    }
+
+    function isApproverOrManager() {
+      return isBootstrappedAdminEmail() || (isActiveUser() && currentRole() in ['super_admin', 'warehouse_manager', 'approver']);
+    }
+
+    function isPrivilegedUserReader() {
+      return isBootstrappedAdminEmail() || (isActiveUser() && currentRole() in ['super_admin', 'warehouse_manager', 'storekeeper', 'approver', 'auditor']);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isRequiredString(data, key, minLen, maxLen) {
+      return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function isOptionalNonNegNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0);
+    }
+
+    function isValidAttachmentList(data, key) {
+      return key in data && data[key] is list && data[key].size() <= 25 && (
+        data[key].size() == 0 || (
+          data[key][0] is map &&
+          data[key][0].name is string &&
+          data[key][0].name.size() <= 300 &&
+          data[key][0].path is string &&
+          data[key][0].path.size() <= 400
+        )
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Helpers (Called on BOTH create and update)
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['id', 'email', 'full_name_ar', 'full_name_en', 'role', 'phone', 'is_active', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'email', 'full_name_ar', 'full_name_en', 'role', 'department_id', 'phone', 'is_active', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'email', 3, 200)
+        && isRequiredString(data, 'full_name_ar', 0, 200)
+        && isRequiredString(data, 'full_name_en', 0, 200)
+        && data.role in ['super_admin', 'warehouse_manager', 'storekeeper', 'approver', 'department_user', 'auditor']
+        && isOptionalString(data, 'department_id', 128)
+        && isRequiredString(data, 'phone', 0, 60)
+        && data.is_active is bool
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidHospitalSettings(data) {
+      return data.keys().hasAll(['id', 'hospital_logo_data_url', 'hospital_logo_path', 'hospital_logo_mime', 'hospital_logo_filename', 'updated_at'])
+        && data.keys().hasOnly(['id', 'hospital_logo_data_url', 'hospital_logo_path', 'hospital_logo_mime', 'hospital_logo_filename', 'updated_by', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'hospital_logo_data_url', 0, 900000)
+        && isRequiredString(data, 'hospital_logo_path', 0, 300)
+        && isRequiredString(data, 'hospital_logo_mime', 0, 80)
+        && isRequiredString(data, 'hospital_logo_filename', 0, 200)
+        && isOptionalString(data, 'updated_by', 128)
+        && data.updated_at is timestamp;
+    }
+
+    function isValidWarehouse(data) {
+      return data.keys().hasAll(['id', 'warehouse_code', 'name_ar', 'name_en', 'location_description', 'is_central', 'status', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'warehouse_code', 'name_ar', 'name_en', 'location_description', 'is_central', 'status', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'warehouse_code', 1, 64)
+        && isRequiredString(data, 'name_ar', 1, 200)
+        && isRequiredString(data, 'name_en', 1, 200)
+        && isRequiredString(data, 'location_description', 0, 400)
+        && data.is_central is bool
+        && data.status in ['active', 'inactive']
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidStorageLocation(data) {
+      return data.keys().hasAll(['id', 'warehouse_id', 'location_code', 'zone', 'rack', 'shelf', 'bin', 'storage_condition', 'description', 'status', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'warehouse_id', 'location_code', 'zone', 'rack', 'shelf', 'bin', 'storage_condition', 'description', 'status', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isValidId(data.warehouse_id)
+        && isRequiredString(data, 'location_code', 1, 64)
+        && isRequiredString(data, 'zone', 0, 64)
+        && isRequiredString(data, 'rack', 0, 64)
+        && isRequiredString(data, 'shelf', 0, 64)
+        && isRequiredString(data, 'bin', 0, 64)
+        && isRequiredString(data, 'storage_condition', 1, 100)
+        && isRequiredString(data, 'description', 0, 400)
+        && data.status in ['active', 'inactive']
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['id', 'department_code', 'name_ar', 'name_en', 'department_type', 'manager_name', 'contact_info', 'status', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'department_code', 'name_ar', 'name_en', 'department_type', 'manager_name', 'contact_info', 'status', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'department_code', 1, 64)
+        && isRequiredString(data, 'name_ar', 1, 200)
+        && isRequiredString(data, 'name_en', 1, 200)
+        && isRequiredString(data, 'department_type', 1, 64)
+        && isRequiredString(data, 'manager_name', 0, 200)
+        && isRequiredString(data, 'contact_info', 0, 300)
+        && data.status in ['active', 'inactive']
+        && isOptionalString(data, 'created_by', 128)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidSupplier(data) {
+      return data.keys().hasAll(['id', 'supplier_code', 'name', 'contact_person', 'phone', 'email', 'address', 'notes', 'status', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'supplier_code', 'name', 'contact_person', 'phone', 'email', 'address', 'notes', 'status', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'supplier_code', 1, 64)
+        && isRequiredString(data, 'name', 1, 240)
+        && isRequiredString(data, 'contact_person', 0, 200)
+        && isRequiredString(data, 'phone', 0, 60)
+        && isRequiredString(data, 'email', 0, 200)
+        && isRequiredString(data, 'address', 0, 400)
+        && isRequiredString(data, 'notes', 0, 1000)
+        && data.status in ['active', 'inactive']
+        && isOptionalString(data, 'created_by', 128)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidItemCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'name_ar', 'name_en', 'is_system', 'created_at'])
+        && data.keys().hasOnly(['id', 'name', 'name_ar', 'name_en', 'is_system', 'created_by', 'created_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'name', 1, 160)
+        && isRequiredString(data, 'name_ar', 0, 160)
+        && isRequiredString(data, 'name_en', 0, 160)
+        && data.is_system is bool
+        && isOptionalString(data, 'created_by', 128)
+        && data.created_at is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+          'id', 'item_code', 'barcode', 'name_ar', 'name_en', 'main_category', 'subcategory',
+          'description', 'unit_of_measure', 'manufacturer', 'model_number',
+          'min_stock_level', 'max_stock_level', 'reorder_level',
+          'is_batch_tracked', 'is_expiry_tracked', 'is_serialized',
+          'storage_requirements', 'status', 'created_at', 'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'id', 'item_code', 'barcode', 'name_ar', 'name_en', 'main_category', 'subcategory',
+          'description', 'unit_of_measure', 'manufacturer', 'model_number',
+          'min_stock_level', 'max_stock_level', 'reorder_level',
+          'is_batch_tracked', 'is_expiry_tracked', 'is_serialized',
+          'storage_requirements', 'status', 'created_by', 'created_at', 'updated_at'
+        ])
+        && isValidId(data.id)
+        && isRequiredString(data, 'item_code', 1, 80)
+        && isRequiredString(data, 'barcode', 0, 120)
+        && isRequiredString(data, 'name_ar', 0, 240)
+        && isRequiredString(data, 'name_en', 0, 240)
+        && isRequiredString(data, 'main_category', 1, 160)
+        && isRequiredString(data, 'subcategory', 0, 160)
+        && isRequiredString(data, 'description', 0, 1500)
+        && isRequiredString(data, 'unit_of_measure', 1, 64)
+        && isRequiredString(data, 'manufacturer', 0, 200)
+        && isRequiredString(data, 'model_number', 0, 120)
+        && data.min_stock_level is number && data.min_stock_level >= 0
+        && data.max_stock_level is number && data.max_stock_level >= 0
+        && data.reorder_level is number && data.reorder_level >= 0
+        && data.is_batch_tracked is bool
+        && data.is_expiry_tracked is bool
+        && data.is_serialized is bool
+        && isRequiredString(data, 'storage_requirements', 0, 400)
+        && data.status in ['active', 'inactive']
+        && isOptionalString(data, 'created_by', 128)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidItemUnit(data) {
+      return data.keys().hasAll(['id', 'item_id', 'unit_name', 'conversion_factor', 'barcode', 'is_default', 'created_at'])
+        && data.keys().hasOnly(['id', 'item_id', 'unit_name', 'conversion_factor', 'barcode', 'is_default', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.item_id)
+        && isRequiredString(data, 'unit_name', 1, 64)
+        && data.conversion_factor is number && data.conversion_factor > 0
+        && isRequiredString(data, 'barcode', 0, 120)
+        && data.is_default is bool
+        && data.created_at is timestamp;
+    }
+
+    function isValidInventoryBalance(data) {
+      return data.keys().hasAll(['id', 'warehouse_id', 'item_id', 'available_quantity', 'reserved_quantity', 'total_quantity', 'updated_at'])
+        && data.keys().hasOnly(['id', 'warehouse_id', 'item_id', 'available_quantity', 'reserved_quantity', 'total_quantity', 'updated_at'])
+        && isValidId(data.id)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.item_id)
+        && data.available_quantity is number && data.available_quantity >= 0
+        && data.reserved_quantity is number && data.reserved_quantity >= 0
+        && data.total_quantity is number && data.total_quantity >= 0
+        && data.updated_at is timestamp;
+    }
+
+    function isValidInventoryBatch(data) {
+      return data.keys().hasAll(['id', 'warehouse_id', 'item_id', 'batch_number', 'serial_number', 'available_quantity', 'reserved_quantity', 'quarantined_quantity', 'last_movement_at', 'created_at'])
+        && data.keys().hasOnly(['id', 'warehouse_id', 'item_id', 'storage_location_id', 'batch_number', 'production_date', 'expiry_date', 'serial_number', 'available_quantity', 'reserved_quantity', 'quarantined_quantity', 'last_movement_at', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.item_id)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'production_date', 32)
+        && isOptionalString(data, 'expiry_date', 32)
+        && isRequiredString(data, 'serial_number', 0, 120)
+        && data.available_quantity is number && data.available_quantity >= 0
+        && data.reserved_quantity is number && data.reserved_quantity >= 0
+        && data.quarantined_quantity is number && data.quarantined_quantity >= 0
+        && data.last_movement_at is timestamp
+        && data.created_at is timestamp;
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['id', 'movement_number', 'warehouse_id', 'item_id', 'movement_type', 'quantity_change', 'balance_before', 'balance_after', 'unit', 'batch_number', 'serial_number', 'reference_type', 'reference_number', 'notes', 'performed_by', 'created_at'])
+        && data.keys().hasOnly(['id', 'movement_number', 'warehouse_id', 'item_id', 'batch_id', 'storage_location_id', 'department_id', 'movement_type', 'quantity_change', 'balance_before', 'balance_after', 'unit', 'batch_number', 'production_date', 'expiry_date', 'serial_number', 'reference_type', 'reference_id', 'reference_number', 'idempotency_key', 'notes', 'performed_by', 'created_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'movement_number', 1, 64)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.item_id)
+        && isOptionalString(data, 'batch_id', 128)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && isOptionalString(data, 'department_id', 128)
+        && data.movement_type in ['receiving', 'opening_balance', 'reversal', 'adjustment_in', 'adjustment_out', 'issue', 'direct_issue', 'return_in', 'count_adjustment_in', 'count_adjustment_out', 'supplier_return', 'damage', 'expiry', 'transfer_in', 'transfer_out']
+        && data.quantity_change is number && data.quantity_change != 0
+        && data.balance_before is number && data.balance_before >= 0
+        && data.balance_after is number && data.balance_after >= 0
+        && isRequiredString(data, 'unit', 1, 64)
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'production_date', 32)
+        && isOptionalString(data, 'expiry_date', 32)
+        && isRequiredString(data, 'serial_number', 0, 120)
+        && isRequiredString(data, 'reference_type', 1, 64)
+        && isOptionalString(data, 'reference_id', 128)
+        && isRequiredString(data, 'reference_number', 0, 120)
+        && isOptionalString(data, 'idempotency_key', 200)
+        && isRequiredString(data, 'notes', 0, 1000)
+        && data.performed_by == request.auth.uid
+        && data.created_at is timestamp;
+    }
+
+    function isValidStockReceipt(data) {
+      return data.keys().hasAll(['id', 'receipt_number', 'receipt_date', 'warehouse_id', 'received_by', 'attachments', 'status', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'receipt_number', 'receipt_date', 'supplier_id', 'source_label', 'warehouse_id', 'reference_number', 'received_by', 'approved_by', 'posted_by', 'approved_at', 'posted_at', 'notes', 'rejection_reason', 'attachments', 'status', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'receipt_number', 1, 64)
+        && isRequiredString(data, 'receipt_date', 4, 32)
+        && isOptionalString(data, 'supplier_id', 128)
+        && isOptionalString(data, 'source_label', 240)
+        && isValidId(data.warehouse_id)
+        && isOptionalString(data, 'reference_number', 120)
+        && isValidId(data.received_by)
+        && isOptionalString(data, 'approved_by', 128)
+        && isOptionalString(data, 'posted_by', 128)
+        && isOptionalString(data, 'approved_at', 64)
+        && isOptionalString(data, 'posted_at', 64)
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalString(data, 'rejection_reason', 1000)
+        && isValidAttachmentList(data, 'attachments')
+        && data.status in ['draft', 'pending_approval', 'approved', 'posted', 'rejected', 'cancelled']
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidStockReceiptItem(data) {
+      return data.keys().hasAll(['id', 'receipt_id', 'item_id', 'quantity', 'unit', 'conversion_factor', 'batch_number', 'serial_number', 'accepted_quantity', 'rejected_quantity', 'rejection_reason', 'created_at'])
+        && data.keys().hasOnly(['id', 'receipt_id', 'item_id', 'quantity', 'unit', 'conversion_factor', 'batch_number', 'production_date', 'expiry_date', 'serial_number', 'storage_location_id', 'accepted_quantity', 'rejected_quantity', 'rejection_reason', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.receipt_id)
+        && isValidId(data.item_id)
+        && data.quantity is number && data.quantity > 0
+        && isRequiredString(data, 'unit', 1, 64)
+        && data.conversion_factor is number && data.conversion_factor > 0
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'production_date', 32)
+        && isOptionalString(data, 'expiry_date', 32)
+        && isRequiredString(data, 'serial_number', 0, 120)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && data.accepted_quantity is number && data.accepted_quantity >= 0
+        && data.rejected_quantity is number && data.rejected_quantity >= 0
+        && isRequiredString(data, 'rejection_reason', 0, 500)
+        && data.created_at is timestamp;
+    }
+
+    function isValidIssueRequest(data) {
+      return data.keys().hasAll(['id', 'request_number', 'request_date', 'department_id', 'warehouse_id', 'requested_by', 'reason', 'notes', 'rejection_reason', 'attachments', 'status', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'request_number', 'request_date', 'department_id', 'warehouse_id', 'requested_by', 'reviewed_by', 'reviewed_at', 'approved_by', 'approved_at', 'reason', 'notes', 'rejection_reason', 'attachments', 'status', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'request_number', 1, 64)
+        && isRequiredString(data, 'request_date', 4, 32)
+        && isValidId(data.department_id)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.requested_by)
+        && isOptionalString(data, 'reviewed_by', 128)
+        && isOptionalString(data, 'reviewed_at', 64)
+        && isOptionalString(data, 'approved_by', 128)
+        && isOptionalString(data, 'approved_at', 64)
+        && isRequiredString(data, 'reason', 0, 1000)
+        && isRequiredString(data, 'notes', 0, 2000)
+        && isRequiredString(data, 'rejection_reason', 0, 1000)
+        && isValidAttachmentList(data, 'attachments')
+        && data.status in ['draft', 'open', 'pending_approval', 'approved', 'partially_issued', 'fully_issued', 'rejected', 'cancelled']
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidIssueRequestItem(data) {
+      return data.keys().hasAll(['id', 'request_id', 'item_id', 'unit', 'conversion_factor', 'requested_quantity', 'approved_quantity', 'issued_quantity', 'notes', 'created_at'])
+        && data.keys().hasOnly(['id', 'request_id', 'item_id', 'unit', 'conversion_factor', 'requested_quantity', 'approved_quantity', 'issued_quantity', 'notes', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.request_id)
+        && isValidId(data.item_id)
+        && isRequiredString(data, 'unit', 1, 64)
+        && data.conversion_factor is number && data.conversion_factor > 0
+        && data.requested_quantity is number && data.requested_quantity > 0
+        && data.approved_quantity is number && data.approved_quantity >= 0
+        && data.issued_quantity is number && data.issued_quantity >= 0
+        && isRequiredString(data, 'notes', 0, 500)
+        && data.created_at is timestamp;
+    }
+
+    function isValidStockReservation(data) {
+      return data.keys().hasAll(['id', 'request_id', 'request_item_id', 'warehouse_id', 'item_id', 'batch_id', 'reserved_quantity', 'issued_quantity', 'released_quantity', 'status', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'request_id', 'request_item_id', 'warehouse_id', 'item_id', 'batch_id', 'reserved_quantity', 'issued_quantity', 'released_quantity', 'status', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isValidId(data.request_id)
+        && isValidId(data.request_item_id)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.item_id)
+        && isValidId(data.batch_id)
+        && data.reserved_quantity is number && data.reserved_quantity >= 0
+        && data.issued_quantity is number && data.issued_quantity >= 0
+        && data.released_quantity is number && data.released_quantity >= 0
+        && data.status in ['active', 'partially_fulfilled', 'fulfilled', 'released']
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidStockIssue(data) {
+      return data.keys().hasAll(['id', 'issue_number', 'issue_type', 'issue_date', 'warehouse_id', 'department_id', 'issued_by', 'delivered_by_name', 'recipient_name', 'recipient_signature', 'reference_number', 'notes', 'status', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'issue_number', 'issue_type', 'issue_date', 'warehouse_id', 'department_id', 'issue_request_id', 'requested_by', 'issued_by', 'approved_by', 'delivered_by_name', 'recipient_name', 'recipient_employee_id', 'recipient_signature', 'reference_number', 'purpose', 'notes', 'status', 'posted_by', 'posted_at', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'issue_number', 1, 64)
+        && data.issue_type in ['request_based', 'direct']
+        && isRequiredString(data, 'issue_date', 4, 32)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.department_id)
+        && isOptionalString(data, 'issue_request_id', 128)
+        && isOptionalString(data, 'requested_by', 128)
+        && isValidId(data.issued_by)
+        && isOptionalString(data, 'approved_by', 128)
+        && isRequiredString(data, 'delivered_by_name', 0, 200)
+        && isRequiredString(data, 'recipient_name', 0, 200)
+        && isOptionalString(data, 'recipient_employee_id', 80)
+        && isRequiredString(data, 'recipient_signature', 0, 250000)
+        && isRequiredString(data, 'reference_number', 0, 120)
+        && isOptionalString(data, 'purpose', 1000)
+        && isRequiredString(data, 'notes', 0, 2000)
+        && data.status in ['draft', 'posted', 'partially_issued', 'cancelled']
+        && isOptionalString(data, 'posted_by', 128)
+        && isOptionalString(data, 'posted_at', 64)
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidStockIssueItem(data) {
+      return data.keys().hasAll(['id', 'issue_id', 'item_id', 'unit', 'conversion_factor', 'requested_quantity', 'approved_quantity', 'issued_quantity', 'batch_number', 'created_at'])
+        && data.keys().hasOnly(['id', 'issue_id', 'request_item_id', 'item_id', 'batch_id', 'storage_location_id', 'unit', 'conversion_factor', 'requested_quantity', 'approved_quantity', 'issued_quantity', 'batch_number', 'expiry_date', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.issue_id)
+        && isOptionalString(data, 'request_item_id', 128)
+        && isValidId(data.item_id)
+        && isOptionalString(data, 'batch_id', 128)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && isRequiredString(data, 'unit', 1, 64)
+        && data.conversion_factor is number && data.conversion_factor > 0
+        && data.requested_quantity is number && data.requested_quantity >= 0
+        && data.approved_quantity is number && data.approved_quantity >= 0
+        && data.issued_quantity is number && data.issued_quantity > 0
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'expiry_date', 32)
+        && data.created_at is timestamp;
+    }
+
+    function isValidStockReturn(data) {
+      return data.keys().hasAll(['id', 'return_number', 'return_date', 'warehouse_id', 'department_id', 'returned_by_name', 'received_by', 'return_reason', 'rejection_reason', 'notes', 'status', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'return_number', 'return_date', 'warehouse_id', 'department_id', 'original_issue_id', 'original_issue_number', 'returned_by_name', 'received_by', 'inspected_by', 'inspected_at', 'return_reason', 'rejection_reason', 'notes', 'status', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'return_number', 1, 64)
+        && isRequiredString(data, 'return_date', 4, 32)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.department_id)
+        && isOptionalString(data, 'original_issue_id', 128)
+        && isOptionalString(data, 'original_issue_number', 64)
+        && isRequiredString(data, 'returned_by_name', 0, 200)
+        && isValidId(data.received_by)
+        && isOptionalString(data, 'inspected_by', 128)
+        && isOptionalString(data, 'inspected_at', 64)
+        && isRequiredString(data, 'return_reason', 0, 1000)
+        && isRequiredString(data, 'rejection_reason', 0, 1000)
+        && isRequiredString(data, 'notes', 0, 2000)
+        && data.status in ['pending_inspection', 'accepted', 'quarantined', 'rejected', 'scrapped']
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidStockReturnItem(data) {
+      return data.keys().hasAll(['id', 'return_id', 'item_id', 'unit', 'conversion_factor', 'quantity', 'batch_number', 'condition', 'inspection_result', 'rejection_reason', 'created_at'])
+        && data.keys().hasOnly(['id', 'return_id', 'item_id', 'storage_location_id', 'unit', 'conversion_factor', 'quantity', 'batch_number', 'expiry_date', 'condition', 'inspection_result', 'rejection_reason', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.return_id)
+        && isValidId(data.item_id)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && isRequiredString(data, 'unit', 1, 64)
+        && data.conversion_factor is number && data.conversion_factor > 0
+        && data.quantity is number && data.quantity > 0
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'expiry_date', 32)
+        && data.condition in ['good', 'opened', 'damaged', 'expired', 'defective']
+        && data.inspection_result in ['pending', 'accepted', 'quarantined', 'rejected', 'scrapped']
+        && isRequiredString(data, 'rejection_reason', 0, 500)
+        && data.created_at is timestamp;
+    }
+
+    function isValidInventoryCount(data) {
+      return data.keys().hasAll(['id', 'count_number', 'count_date', 'warehouse_id', 'scope', 'scope_filter', 'is_blind', 'counted_by', 'rejection_reason', 'notes', 'status', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'count_number', 'count_date', 'warehouse_id', 'scope', 'scope_filter', 'is_blind', 'counted_by', 'reviewed_by', 'approved_by', 'approved_at', 'rejection_reason', 'notes', 'status', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'count_number', 1, 64)
+        && isRequiredString(data, 'count_date', 4, 32)
+        && isValidId(data.warehouse_id)
+        && data.scope in ['all', 'category', 'specific_items', 'location']
+        && data.scope_filter is map
+        && data.is_blind is bool
+        && isValidId(data.counted_by)
+        && isOptionalString(data, 'reviewed_by', 128)
+        && isOptionalString(data, 'approved_by', 128)
+        && isOptionalString(data, 'approved_at', 64)
+        && isRequiredString(data, 'rejection_reason', 0, 1000)
+        && isRequiredString(data, 'notes', 0, 2000)
+        && data.status in ['draft', 'in_progress', 'pending_approval', 'approved', 'rejected']
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidInventoryCountItem(data) {
+      return data.keys().hasAll(['id', 'count_id', 'item_id', 'batch_number', 'book_quantity', 'notes', 'created_at'])
+        && data.keys().hasOnly(['id', 'count_id', 'item_id', 'batch_id', 'storage_location_id', 'batch_number', 'expiry_date', 'book_quantity', 'actual_quantity', 'variance_quantity', 'notes', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.count_id)
+        && isValidId(data.item_id)
+        && isOptionalString(data, 'batch_id', 128)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'expiry_date', 32)
+        && data.book_quantity is number && data.book_quantity >= 0
+        && (!('actual_quantity' in data) || data.actual_quantity == null || (data.actual_quantity is number && data.actual_quantity >= 0))
+        && (!('variance_quantity' in data) || data.variance_quantity == null || data.variance_quantity is number)
+        && isRequiredString(data, 'notes', 0, 500)
+        && data.created_at is timestamp;
+    }
+
+    function isValidStockAdjustment(data) {
+      return data.keys().hasAll(['id', 'adjustment_number', 'adjustment_date', 'warehouse_id', 'item_id', 'batch_number', 'adjustment_type', 'quantity_change', 'reason', 'supporting_document', 'attachments', 'status', 'rejection_reason', 'created_by', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'adjustment_number', 'adjustment_date', 'warehouse_id', 'item_id', 'batch_id', 'storage_location_id', 'batch_number', 'expiry_date', 'adjustment_type', 'quantity_change', 'reason', 'supporting_document', 'attachments', 'inventory_count_id', 'status', 'rejection_reason', 'created_by', 'approved_by', 'approved_at', 'posted_at', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'adjustment_number', 1, 64)
+        && isRequiredString(data, 'adjustment_date', 4, 32)
+        && isValidId(data.warehouse_id)
+        && isValidId(data.item_id)
+        && isOptionalString(data, 'batch_id', 128)
+        && isOptionalString(data, 'storage_location_id', 128)
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'expiry_date', 32)
+        && data.adjustment_type in ['increase', 'decrease', 'damage', 'loss', 'error_correction', 'expiry', 'count_variance']
+        && data.quantity_change is number && data.quantity_change != 0
+        && isRequiredString(data, 'reason', 1, 1000)
+        && isRequiredString(data, 'supporting_document', 0, 240)
+        && isValidAttachmentList(data, 'attachments')
+        && isOptionalString(data, 'inventory_count_id', 128)
+        && data.status in ['draft', 'pending_approval', 'approved', 'posted', 'rejected']
+        && isRequiredString(data, 'rejection_reason', 0, 1000)
+        && isValidId(data.created_by)
+        && isOptionalString(data, 'approved_by', 128)
+        && isOptionalString(data, 'approved_at', 64)
+        && isOptionalString(data, 'posted_at', 64)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll(['id', 'asset_code', 'name_ar', 'name_en', 'category', 'manufacturer', 'model', 'serial_number', 'barcode', 'purchase_receiving_ref', 'current_location', 'custodian_name', 'condition', 'status', 'attachments', 'notes', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'asset_code', 'name_ar', 'name_en', 'category', 'manufacturer', 'model', 'serial_number', 'barcode', 'purchase_receiving_ref', 'receiving_date', 'department_id', 'current_location', 'custodian_name', 'custodian_user_id', 'condition', 'status', 'warranty_expiry', 'next_maintenance_date', 'attachments', 'notes', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'asset_code', 1, 64)
+        && isRequiredString(data, 'name_ar', 1, 240)
+        && isRequiredString(data, 'name_en', 1, 240)
+        && isRequiredString(data, 'category', 1, 160)
+        && isRequiredString(data, 'manufacturer', 0, 200)
+        && isRequiredString(data, 'model', 0, 120)
+        && isRequiredString(data, 'serial_number', 0, 120)
+        && isRequiredString(data, 'barcode', 0, 120)
+        && isRequiredString(data, 'purchase_receiving_ref', 0, 120)
+        && isOptionalString(data, 'receiving_date', 32)
+        && isOptionalString(data, 'department_id', 128)
+        && isRequiredString(data, 'current_location', 0, 240)
+        && isRequiredString(data, 'custodian_name', 0, 200)
+        && isOptionalString(data, 'custodian_user_id', 128)
+        && data.condition in ['excellent', 'good', 'fair', 'poor', 'damaged']
+        && data.status in ['in_stock', 'assigned', 'in_use', 'under_maintenance', 'out_of_service', 'retired', 'disposed']
+        && isOptionalString(data, 'warranty_expiry', 32)
+        && isOptionalString(data, 'next_maintenance_date', 32)
+        && isValidAttachmentList(data, 'attachments')
+        && isRequiredString(data, 'notes', 0, 2000)
+        && isOptionalString(data, 'created_by', 128)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidAssetMovement(data) {
+      return data.keys().hasAll(['id', 'movement_number', 'asset_id', 'movement_type', 'from_custodian', 'to_custodian', 'from_location', 'to_location', 'condition_at_transfer', 'notes', 'performed_by', 'created_at'])
+        && data.keys().hasOnly(['id', 'movement_number', 'asset_id', 'movement_type', 'from_department_id', 'to_department_id', 'from_custodian', 'to_custodian', 'from_location', 'to_location', 'condition_at_transfer', 'notes', 'performed_by', 'created_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'movement_number', 1, 64)
+        && isValidId(data.asset_id)
+        && data.movement_type in ['register', 'assign', 'transfer', 'custodian_change', 'return_to_stock', 'maintenance_out', 'maintenance_return', 'retire', 'dispose']
+        && isOptionalString(data, 'from_department_id', 128)
+        && isOptionalString(data, 'to_department_id', 128)
+        && isRequiredString(data, 'from_custodian', 0, 200)
+        && isRequiredString(data, 'to_custodian', 0, 200)
+        && isRequiredString(data, 'from_location', 0, 240)
+        && isRequiredString(data, 'to_location', 0, 240)
+        && isRequiredString(data, 'condition_at_transfer', 0, 64)
+        && isRequiredString(data, 'notes', 0, 1000)
+        && data.performed_by == request.auth.uid
+        && data.created_at is timestamp;
+    }
+
+    function isValidAssetMaintenance(data) {
+      return data.keys().hasAll(['id', 'maintenance_number', 'asset_id', 'maintenance_type', 'request_date', 'reported_by_name', 'problem_description', 'assigned_technician', 'maintenance_result', 'parts_used', 'status', 'notes', 'attachments', 'created_at', 'updated_at'])
+        && data.keys().hasOnly(['id', 'maintenance_number', 'asset_id', 'maintenance_type', 'request_date', 'reported_by', 'reported_by_name', 'problem_description', 'assigned_technician', 'start_date', 'completion_date', 'next_due_date', 'maintenance_result', 'parts_used', 'status', 'notes', 'attachments', 'created_by', 'created_at', 'updated_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'maintenance_number', 1, 64)
+        && isValidId(data.asset_id)
+        && data.maintenance_type in ['preventive', 'corrective', 'emergency']
+        && isRequiredString(data, 'request_date', 4, 32)
+        && isOptionalString(data, 'reported_by', 128)
+        && isRequiredString(data, 'reported_by_name', 0, 200)
+        && isRequiredString(data, 'problem_description', 1, 2000)
+        && isRequiredString(data, 'assigned_technician', 0, 200)
+        && isOptionalString(data, 'start_date', 32)
+        && isOptionalString(data, 'completion_date', 32)
+        && isOptionalString(data, 'next_due_date', 32)
+        && isRequiredString(data, 'maintenance_result', 0, 2000)
+        && data.parts_used is list && data.parts_used.size() <= 50
+        && (data.parts_used.size() == 0 || (data.parts_used[0] is map && data.parts_used[0].item_name is string && data.parts_used[0].item_name.size() <= 200))
+        && data.status in ['open', 'in_progress', 'completed', 'cancelled']
+        && isRequiredString(data, 'notes', 0, 2000)
+        && isValidAttachmentList(data, 'attachments')
+        && isOptionalString(data, 'created_by', 128)
+        && data.created_at is timestamp
+        && data.updated_at is timestamp;
+    }
+
+    function isValidApprovalHistory(data) {
+      return data.keys().hasAll(['id', 'document_type', 'document_id', 'document_number', 'decision', 'reason', 'decided_by', 'decided_by_name', 'decided_at'])
+        && data.keys().hasOnly(['id', 'document_type', 'document_id', 'document_number', 'decision', 'reason', 'decided_by', 'decided_by_name', 'decided_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'document_type', 1, 64)
+        && isValidId(data.document_id)
+        && isRequiredString(data, 'document_number', 1, 120)
+        && data.decision in ['approved', 'rejected', 'cancelled']
+        && isRequiredString(data, 'reason', 0, 1000)
+        && data.decided_by == request.auth.uid
+        && isRequiredString(data, 'decided_by_name', 0, 200)
+        && data.decided_at is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'user_id', 'user_email', 'user_name', 'action', 'document_type', 'document_number', 'details', 'created_at'])
+        && data.keys().hasOnly(['id', 'user_id', 'user_email', 'user_name', 'action', 'document_type', 'document_id', 'document_number', 'old_values', 'new_values', 'details', 'created_at'])
+        && isValidId(data.id)
+        && data.user_id == request.auth.uid
+        && isRequiredString(data, 'user_email', 0, 200)
+        && isRequiredString(data, 'user_name', 0, 200)
+        && isRequiredString(data, 'action', 1, 120)
+        && isRequiredString(data, 'document_type', 1, 80)
+        && isOptionalString(data, 'document_id', 128)
+        && isRequiredString(data, 'document_number', 0, 120)
+        && (!('old_values' in data) || data.old_values == null || data.old_values is map)
+        && (!('new_values' in data) || data.new_values == null || data.new_values is map)
+        && isRequiredString(data, 'details', 0, 2000)
+        && data.created_at is timestamp;
+    }
+
+    function isValidImportBatch(data) {
+      return data.keys().hasAll(['id', 'file_name', 'import_type', 'total_rows', 'inserted_items', 'updated_items', 'opening_balances_posted', 'skipped_duplicates', 'error_rows', 'status', 'errors_summary', 'imported_by', 'created_at'])
+        && data.keys().hasOnly(['id', 'file_name', 'import_type', 'total_rows', 'inserted_items', 'updated_items', 'opening_balances_posted', 'skipped_duplicates', 'error_rows', 'status', 'errors_summary', 'imported_by', 'created_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'file_name', 1, 300)
+        && data.import_type in ['items', 'items_and_opening_balances', 'departments', 'suppliers']
+        && data.total_rows is number && data.total_rows >= 0
+        && data.inserted_items is number && data.inserted_items >= 0
+        && data.updated_items is number && data.updated_items >= 0
+        && data.opening_balances_posted is number && data.opening_balances_posted >= 0
+        && data.skipped_duplicates is number && data.skipped_duplicates >= 0
+        && data.error_rows is number && data.error_rows >= 0
+        && data.status in ['completed', 'partial', 'failed']
+        && data.errors_summary is list && data.errors_summary.size() <= 100
+        && (data.errors_summary.size() == 0 || (data.errors_summary[0] is map && data.errors_summary[0].message is string))
+        && data.imported_by == request.auth.uid
+        && data.created_at is timestamp;
+    }
+
+    function isValidPdfImportBatch(data) {
+      return data.keys().hasAll(['id', 'import_number', 'file_name', 'file_size', 'file_hash', 'page_count', 'storage_path', 'warehouse_id', 'import_mode', 'source_label', 'document_date', 'extraction_method', 'total_rows', 'new_items_count', 'existing_matched_count', 'excluded_count', 'imported_count', 'failed_count', 'total_quantity', 'linked_receipt_number', 'status', 'notes', 'errors_summary', 'imported_by', 'imported_by_name', 'created_at'])
+        && data.keys().hasOnly(['id', 'import_number', 'file_name', 'file_size', 'file_hash', 'page_count', 'storage_path', 'warehouse_id', 'import_mode', 'supplier_id', 'source_label', 'document_date', 'extraction_method', 'total_rows', 'new_items_count', 'existing_matched_count', 'excluded_count', 'imported_count', 'failed_count', 'total_quantity', 'linked_receipt_id', 'linked_receipt_number', 'status', 'notes', 'errors_summary', 'imported_by', 'imported_by_name', 'created_at', 'posted_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'import_number', 1, 64)
+        && isRequiredString(data, 'file_name', 1, 300)
+        && data.file_size is number && data.file_size >= 0
+        && isRequiredString(data, 'file_hash', 1, 128)
+        && data.page_count is number && data.page_count >= 0
+        && isRequiredString(data, 'storage_path', 0, 300)
+        && isValidId(data.warehouse_id)
+        && data.import_mode in ['opening_balance', 'receiving']
+        && isOptionalString(data, 'supplier_id', 128)
+        && isRequiredString(data, 'source_label', 0, 240)
+        && isRequiredString(data, 'document_date', 4, 32)
+        && data.extraction_method in ['text', 'ocr', 'mixed']
+        && data.total_rows is number && data.total_rows >= 0
+        && data.new_items_count is number && data.new_items_count >= 0
+        && data.existing_matched_count is number && data.existing_matched_count >= 0
+        && data.excluded_count is number && data.excluded_count >= 0
+        && data.imported_count is number && data.imported_count >= 0
+        && data.failed_count is number && data.failed_count >= 0
+        && data.total_quantity is number && data.total_quantity >= 0
+        && isOptionalString(data, 'linked_receipt_id', 128)
+        && isRequiredString(data, 'linked_receipt_number', 0, 64)
+        && data.status in ['pending_review', 'processing', 'completed', 'partial', 'failed', 'cancelled']
+        && isRequiredString(data, 'notes', 0, 2000)
+        && data.errors_summary is list && data.errors_summary.size() <= 100
+        && (data.errors_summary.size() == 0 || (data.errors_summary[0] is map && data.errors_summary[0].message is string))
+        && data.imported_by == request.auth.uid
+        && isRequiredString(data, 'imported_by_name', 0, 200)
+        && data.created_at is timestamp
+        && isOptionalString(data, 'posted_at', 64);
+    }
+
+    function isValidPdfImportRow(data) {
+      return data.keys().hasAll(['id', 'batch_id', 'row_index', 'pdf_page', 'raw_text', 'item_code', 'barcode', 'name_ar', 'name_en', 'raw_category', 'mapped_category', 'subcategory', 'unit_of_measure', 'quantity', 'batch_number', 'extra_data', 'needs_review', 'match_status', 'matched_by', 'row_status', 'error_message', 'movement_number', 'created_at'])
+        && data.keys().hasOnly(['id', 'batch_id', 'row_index', 'pdf_page', 'raw_text', 'item_code', 'barcode', 'name_ar', 'name_en', 'raw_category', 'mapped_category', 'subcategory', 'unit_of_measure', 'quantity', 'batch_number', 'expiry_date', 'extra_data', 'ocr_confidence', 'needs_review', 'match_status', 'matched_item_id', 'matched_by', 'row_status', 'error_message', 'movement_id', 'movement_number', 'created_at'])
+        && isValidId(data.id)
+        && isValidId(data.batch_id)
+        && data.row_index is number && data.row_index >= 0
+        && data.pdf_page is number && data.pdf_page >= 1
+        && isRequiredString(data, 'raw_text', 0, 4000)
+        && isRequiredString(data, 'item_code', 0, 80)
+        && isRequiredString(data, 'barcode', 0, 120)
+        && isRequiredString(data, 'name_ar', 0, 240)
+        && isRequiredString(data, 'name_en', 0, 240)
+        && isRequiredString(data, 'raw_category', 0, 160)
+        && isRequiredString(data, 'mapped_category', 0, 160)
+        && isRequiredString(data, 'subcategory', 0, 160)
+        && isRequiredString(data, 'unit_of_measure', 0, 64)
+        && data.quantity is number && data.quantity >= 0
+        && isRequiredString(data, 'batch_number', 0, 120)
+        && isOptionalString(data, 'expiry_date', 32)
+        && data.extra_data is map
+        && (!('ocr_confidence' in data) || data.ocr_confidence == null || data.ocr_confidence is number)
+        && data.needs_review is bool
+        && data.match_status in ['matched_existing', 'new_item', 'ambiguous', 'excluded']
+        && isOptionalString(data, 'matched_item_id', 128)
+        && isRequiredString(data, 'matched_by', 0, 64)
+        && data.row_status in ['pending', 'created_and_stocked', 'linked_and_stocked', 'excluded', 'failed']
+        && isRequiredString(data, 'error_message', 0, 500)
+        && isOptionalString(data, 'movement_id', 128)
+        && isRequiredString(data, 'movement_number', 0, 64)
+        && data.created_at is timestamp;
+    }
+
+    function isValidSystemCounter(data) {
+      return data.keys().hasAll(['id', 'seq', 'updated_at'])
+        && data.keys().hasOnly(['id', 'seq', 'updated_at'])
+        && isValidId(data.id)
+        && data.seq is number && data.seq >= 1
+        && data.updated_at is timestamp;
+    }
+
+    function isValidUniquenessLock(data) {
+      return data.keys().hasAll(['kind', 'target_id', 'created_at'])
+        && data.keys().hasOnly(['kind', 'target_id', 'created_at'])
+        && isRequiredString(data, 'kind', 1, 64)
+        && isValidId(data.target_id)
+        && data.created_at is timestamp;
+    }
+
+    function isValidStoredFile(data) {
+      return data.keys().hasAll(['id', 'folder', 'file_name', 'content_type', 'size', 'chunk_count', 'uploaded_by', 'created_at'])
+        && data.keys().hasOnly(['id', 'folder', 'file_name', 'content_type', 'size', 'chunk_count', 'uploaded_by', 'created_at'])
+        && isValidId(data.id)
+        && isRequiredString(data, 'folder', 1, 64)
+        && isRequiredString(data, 'file_name', 1, 240)
+        && isRequiredString(data, 'content_type', 1, 120)
+        && data.size is number && data.size >= 0 && data.size <= 10485760
+        && data.chunk_count is number && data.chunk_count >= 1 && data.chunk_count <= 32
+        && data.uploaded_by == request.auth.uid
+        && data.created_at is timestamp;
+    }
+
+    function isValidStoredFileChunk(data) {
+      return data.keys().hasAll(['index', 'data'])
+        && data.keys().hasOnly(['index', 'data'])
+        && data.index is number && data.index >= 0 && data.index < 32
+        && isRequiredString(data, 'data', 1, 750000);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Blocks (Exhaustive Coverage for Every Blueprint Path)
+    // -------------------------------------------------------------------------
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list, write: if false;
+    }
+
+    // 1. User Profiles (PII Protected)
+    match /user_profiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isPrivilegedUserReader());
+      allow list: if isSignedIn() && (isPrivilegedUserReader() || resource.data.id == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().id == userId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time
+        && (
+          isSuperAdmin()
+          || (
+            userId == request.auth.uid
+            && isBootstrappedAdminEmail()
+            && incoming().role == 'super_admin'
+            && incoming().is_active == true
+          )
+        );
+      allow update: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidUserProfile(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['full_name_ar', 'full_name_en', 'role', 'department_id', 'phone', 'is_active', 'updated_at'])
+        && !(userId == request.auth.uid && incoming().is_active == false);
+      allow delete: if false;
+    }
+
+    // 2. Hospital Settings & Logo
+    match /hospital_settings/{settingId} {
+      allow get: if isValidId(settingId) && (isActiveUser() || isBootstrappedAdminEmail());
+      allow list: if (isActiveUser() || isBootstrappedAdminEmail()) && resource.data.id is string;
+      allow create: if isValidId(settingId)
+        && isManagerOrAdmin()
+        && isValidHospitalSettings(incoming())
+        && incoming().id == settingId
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(settingId)
+        && isManagerOrAdmin()
+        && isValidHospitalSettings(incoming())
+        && incoming().id == existing().id
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['hospital_logo_data_url', 'hospital_logo_path', 'hospital_logo_mime', 'hospital_logo_filename', 'updated_by', 'updated_at']);
+      allow delete: if false;
+    }
+
+    // 3. System Sequence Counters & Uniqueness Locks
+    match /system_counters/{counterId} {
+      allow get: if isValidId(counterId) && (isActiveUser() || isBootstrappedAdminEmail());
+      allow list: if false;
+      allow create: if isValidId(counterId)
+        && (isActiveUser() || isBootstrappedAdminEmail())
+        && isValidSystemCounter(incoming())
+        && incoming().id == counterId
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(counterId)
+        && (isActiveUser() || isBootstrappedAdminEmail())
+        && isValidSystemCounter(incoming())
+        && incoming().id == existing().id
+        && incoming().seq > existing().seq
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seq', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /uniqueness_locks/{lockKey} {
+      allow get: if isValidId(lockKey) && (isWarehouseStaff() || isApproverOrManager());
+      allow list: if false;
+      allow create: if isValidId(lockKey)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidUniquenessLock(incoming())
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if isValidId(lockKey) && isWarehouseStaff();
+    }
+
+    // 4. Master Catalog & Organization Collections
+    match /warehouses/{warehouseId} {
+      allow get: if isValidId(warehouseId) && (isActiveUser() || isBootstrappedAdminEmail());
+      allow list: if (isActiveUser() || isBootstrappedAdminEmail()) && resource.data.status in ['active', 'inactive'];
+      allow create: if isValidId(warehouseId)
+        && isManagerOrAdmin()
+        && isValidWarehouse(incoming())
+        && incoming().id == warehouseId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(warehouseId)
+        && isManagerOrAdmin()
+        && isValidWarehouse(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['warehouse_code', 'name_ar', 'name_en', 'location_description', 'is_central', 'status', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /storage_locations/{locationId} {
+      allow get: if isValidId(locationId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(locationId)
+        && isWarehouseStaff()
+        && isValidStorageLocation(incoming())
+        && incoming().id == locationId
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(locationId)
+        && isWarehouseStaff()
+        && isValidStorageLocation(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['location_code', 'zone', 'rack', 'shelf', 'bin', 'storage_condition', 'description', 'status', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isValidId(departmentId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['active', 'inactive'];
+      allow create: if isValidId(departmentId)
+        && isManagerOrAdmin()
+        && isValidDepartment(incoming())
+        && incoming().id == departmentId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(departmentId)
+        && isManagerOrAdmin()
+        && isValidDepartment(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['department_code', 'name_ar', 'name_en', 'department_type', 'manager_name', 'contact_info', 'status', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['active', 'inactive'];
+      allow create: if isValidId(supplierId)
+        && isWarehouseStaff()
+        && isValidSupplier(incoming())
+        && incoming().id == supplierId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(supplierId)
+        && isWarehouseStaff()
+        && isValidSupplier(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['supplier_code', 'name', 'contact_person', 'phone', 'email', 'address', 'notes', 'status', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /item_categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (isActiveUser() || isBootstrappedAdminEmail());
+      allow list: if (isActiveUser() || isBootstrappedAdminEmail()) && resource.data.name is string;
+      allow create: if isValidId(categoryId)
+        && isWarehouseStaff()
+        && isValidItemCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().created_at == request.time;
+      allow update: if isValidId(categoryId)
+        && isWarehouseStaff()
+        && isValidItemCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name_ar', 'name_en']);
+      allow delete: if false;
+    }
+
+    match /items/{itemId} {
+      allow get: if isValidId(itemId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.status in ['active', 'inactive'];
+      allow create: if isValidId(itemId)
+        && isWarehouseStaff()
+        && isValidItem(incoming())
+        && incoming().id == itemId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(itemId)
+        && isWarehouseStaff()
+        && isValidItem(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'item_code', 'barcode', 'name_ar', 'name_en', 'main_category', 'subcategory',
+          'description', 'unit_of_measure', 'manufacturer', 'model_number',
+          'min_stock_level', 'max_stock_level', 'reorder_level',
+          'is_batch_tracked', 'is_expiry_tracked', 'is_serialized',
+          'storage_requirements', 'status', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /item_units/{unitId} {
+      allow get: if isValidId(unitId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.item_id is string;
+      allow create: if isValidId(unitId)
+        && isWarehouseStaff()
+        && isValidItemUnit(incoming())
+        && incoming().id == unitId
+        && existsAfter(/databases/$(database)/documents/items/$(incoming().item_id))
+        && incoming().created_at == request.time;
+      allow update: if isValidId(unitId)
+        && isWarehouseStaff()
+        && isValidItemUnit(incoming())
+        && incoming().id == existing().id
+        && incoming().item_id == existing().item_id
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly(['unit_name', 'conversion_factor', 'barcode', 'is_default']);
+      allow delete: if isValidId(unitId) && isWarehouseStaff();
+    }
+
+    // 5. Inventory Balances, Batches & Immutable Movements
+    match /inventory_balances/{balanceId} {
+      allow get: if isValidId(balanceId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(balanceId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidInventoryBalance(incoming())
+        && incoming().id == balanceId
+        && existsAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && existsAfter(/databases/$(database)/documents/items/$(incoming().item_id))
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(balanceId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidInventoryBalance(incoming())
+        && incoming().id == existing().id
+        && incoming().warehouse_id == existing().warehouse_id
+        && incoming().item_id == existing().item_id
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['available_quantity', 'reserved_quantity', 'total_quantity', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /inventory_batches/{batchId} {
+      allow get: if isValidId(batchId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(batchId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidInventoryBatch(incoming())
+        && incoming().id == batchId
+        && existsAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && existsAfter(/databases/$(database)/documents/items/$(incoming().item_id))
+        && incoming().last_movement_at == request.time
+        && incoming().created_at == request.time;
+      allow update: if isValidId(batchId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidInventoryBatch(incoming())
+        && incoming().id == existing().id
+        && incoming().warehouse_id == existing().warehouse_id
+        && incoming().item_id == existing().item_id
+        && incoming().created_at == existing().created_at
+        && incoming().last_movement_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['production_date', 'expiry_date', 'available_quantity', 'reserved_quantity', 'quarantined_quantity', 'last_movement_at']);
+      allow delete: if false;
+    }
+
+    match /stock_movements/{movementId} {
+      allow get: if isValidId(movementId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(movementId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidStockMovement(incoming())
+        && incoming().id == movementId
+        && existsAfter(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && existsAfter(/databases/$(database)/documents/items/$(incoming().item_id))
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 6. Stock Receiving & Line Items
+    match /stock_receipts/{receiptId} {
+      allow get: if isValidId(receiptId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(receiptId)
+        && isWarehouseStaff()
+        && isValidStockReceipt(incoming())
+        && incoming().id == receiptId
+        && incoming().created_by == request.auth.uid
+        && incoming().received_by == request.auth.uid
+        && incoming().status in ['draft', 'pending_approval', 'posted']
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(receiptId)
+        && isValidStockReceipt(incoming())
+        && incoming().id == existing().id
+        && incoming().created_by == existing().created_by
+        && incoming().received_by == existing().received_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && (
+          // Action: Edit draft/rejected receipt by warehouse staff
+          (isWarehouseStaff()
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['draft', 'pending_approval']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['receipt_date', 'supplier_id', 'source_label', 'warehouse_id', 'reference_number', 'notes', 'attachments', 'status', 'rejection_reason', 'updated_at']))
+          ||
+          // Action: Approve or Reject receipt (anti-self-approval enforced)
+          (isApproverOrManager()
+            && existing().status == 'pending_approval'
+            && existing().created_by != request.auth.uid
+            && existing().received_by != request.auth.uid
+            && incoming().approved_by == request.auth.uid
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approved_by', 'approved_at', 'rejection_reason', 'updated_at']))
+          ||
+          // Action: Post approved receipt
+          (isWarehouseStaff()
+            && existing().status == 'approved'
+            && incoming().status == 'posted'
+            && incoming().posted_by == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'posted_by', 'posted_at', 'updated_at']))
+          ||
+          // Action: Reverse posted receipt (Manager/Admin only)
+          (isManagerOrAdmin()
+            && existing().status == 'posted'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejection_reason', 'updated_at']))
+        );
+      allow delete: if false;
+    }
+
+    match /stock_receipt_items/{lineId} {
+      allow get: if isValidId(lineId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.receipt_id is string;
+      allow create: if isValidId(lineId)
+        && isWarehouseStaff()
+        && isValidStockReceiptItem(incoming())
+        && incoming().id == lineId
+        && getAfter(/databases/$(database)/documents/stock_receipts/$(incoming().receipt_id)).data.status in ['draft', 'pending_approval', 'rejected', 'posted']
+        && (!exists(/databases/$(database)/documents/stock_receipts/$(incoming().receipt_id)) || get(/databases/$(database)/documents/stock_receipts/$(incoming().receipt_id)).data.status in ['draft', 'rejected'])
+        && incoming().created_at == request.time;
+      allow update: if isValidId(lineId)
+        && isWarehouseStaff()
+        && isValidStockReceiptItem(incoming())
+        && incoming().id == existing().id
+        && incoming().receipt_id == existing().receipt_id
+        && incoming().created_at == existing().created_at
+        && get(/databases/$(database)/documents/stock_receipts/$(existing().receipt_id)).data.status in ['draft', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['item_id', 'quantity', 'unit', 'conversion_factor', 'batch_number', 'production_date', 'expiry_date', 'serial_number', 'storage_location_id', 'accepted_quantity', 'rejected_quantity', 'rejection_reason']);
+      allow delete: if isValidId(lineId)
+        && isWarehouseStaff()
+        && get(/databases/$(database)/documents/stock_receipts/$(existing().receipt_id)).data.status in ['draft', 'rejected'];
+    }
+
+    // 7. Issue Requests, Lines & Reservations
+    match /issue_requests/{requestId} {
+      allow get: if isValidId(requestId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(requestId)
+        && (isWarehouseStaff() || currentRole() == 'department_user')
+        && isValidIssueRequest(incoming())
+        && incoming().id == requestId
+        && incoming().created_by == request.auth.uid
+        && incoming().requested_by == request.auth.uid
+        && incoming().status in ['draft', 'open']
+        && exists(/databases/$(database)/documents/departments/$(incoming().department_id))
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(requestId)
+        && isActiveUser()
+        && isValidIssueRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().created_by == existing().created_by
+        && incoming().requested_by == existing().requested_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && (
+          // Action: Edit draft/open request
+          ((isWarehouseStaff() || (currentRole() == 'department_user' && existing().created_by == request.auth.uid))
+            && existing().status in ['draft', 'open', 'rejected']
+            && incoming().status in ['draft', 'open', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['request_date', 'department_id', 'warehouse_id', 'reason', 'notes', 'attachments', 'status', 'rejection_reason', 'updated_at']))
+          ||
+          // Action: Cancel approved/pending request
+          (isWarehouseStaff()
+            && existing().status in ['pending_approval', 'approved']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejection_reason', 'updated_at']))
+          ||
+          // Action: Update fulfillment status when warehouse posts stock_issue
+          (isWarehouseStaff()
+            && existing().status in ['open', 'approved', 'partially_issued']
+            && incoming().status in ['partially_issued', 'fully_issued']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updated_at']))
+        );
+      allow delete: if false;
+    }
+
+    match /issue_request_items/{lineId} {
+      allow get: if isValidId(lineId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.request_id is string;
+      allow create: if isValidId(lineId)
+        && (isWarehouseStaff() || currentRole() == 'department_user')
+        && isValidIssueRequestItem(incoming())
+        && incoming().id == lineId
+        && getAfter(/databases/$(database)/documents/issue_requests/$(incoming().request_id)).data.status in ['draft', 'open', 'rejected']
+        && incoming().created_at == request.time;
+      allow update: if isValidId(lineId)
+        && isActiveUser()
+        && isValidIssueRequestItem(incoming())
+        && incoming().id == existing().id
+        && incoming().request_id == existing().request_id
+        && incoming().created_at == existing().created_at
+        && (
+          (isWarehouseStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['issued_quantity']))
+          ||
+          ((isWarehouseStaff() || (currentRole() == 'department_user' && get(/databases/$(database)/documents/issue_requests/$(existing().request_id)).data.created_by == request.auth.uid))
+            && get(/databases/$(database)/documents/issue_requests/$(existing().request_id)).data.status in ['draft', 'open', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['item_id', 'unit', 'conversion_factor', 'requested_quantity', 'approved_quantity', 'notes']))
+        );
+      allow delete: if isValidId(lineId)
+        && (isWarehouseStaff() || (isActiveUser() && get(/databases/$(database)/documents/issue_requests/$(existing().request_id)).data.created_by == request.auth.uid))
+        && get(/databases/$(database)/documents/issue_requests/$(existing().request_id)).data.status in ['draft', 'open', 'rejected'];
+    }
+
+    match /stock_reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.request_id is string;
+      allow create: if isValidId(reservationId)
+        && isWarehouseStaff()
+        && isValidStockReservation(incoming())
+        && incoming().id == reservationId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(reservationId)
+        && isWarehouseStaff()
+        && isValidStockReservation(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && existing().status in ['active', 'partially_fulfilled']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['issued_quantity', 'released_quantity', 'status', 'updated_at']);
+      allow delete: if false;
+    }
+
+    // 8. Stock Issues (Immutable once Posted)
+    match /stock_issues/{issueId} {
+      allow get: if isValidId(issueId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(issueId)
+        && isWarehouseStaff()
+        && isValidStockIssue(incoming())
+        && incoming().id == issueId
+        && incoming().created_by == request.auth.uid
+        && incoming().issued_by == request.auth.uid
+        && incoming().status in ['draft', 'posted']
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && exists(/databases/$(database)/documents/departments/$(incoming().department_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(issueId)
+        && isWarehouseStaff()
+        && isValidStockIssue(incoming())
+        && incoming().id == existing().id
+        && incoming().created_by == existing().created_by
+        && incoming().issued_by == existing().issued_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && existing().status == 'draft'
+        && (
+          (incoming().status == 'draft'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['issue_type', 'issue_date', 'warehouse_id', 'department_id', 'issue_request_id', 'requested_by', 'delivered_by_name', 'recipient_name', 'recipient_employee_id', 'recipient_signature', 'reference_number', 'purpose', 'notes', 'updated_at']))
+          ||
+          (incoming().status in ['posted', 'partially_issued']
+            && incoming().posted_by == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['issue_type', 'issue_date', 'warehouse_id', 'department_id', 'issue_request_id', 'requested_by', 'delivered_by_name', 'recipient_name', 'recipient_employee_id', 'recipient_signature', 'reference_number', 'purpose', 'notes', 'status', 'posted_by', 'posted_at', 'updated_at']))
+          ||
+          (incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updated_at']))
+        );
+      allow delete: if false;
+    }
+
+    match /stock_issue_items/{lineId} {
+      allow get: if isValidId(lineId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.issue_id is string;
+      allow create: if isValidId(lineId)
+        && isWarehouseStaff()
+        && isValidStockIssueItem(incoming())
+        && incoming().id == lineId
+        && getAfter(/databases/$(database)/documents/stock_issues/$(incoming().issue_id)).data.status in ['draft', 'posted']
+        && (!exists(/databases/$(database)/documents/stock_issues/$(incoming().issue_id)) || get(/databases/$(database)/documents/stock_issues/$(incoming().issue_id)).data.status == 'draft')
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if isValidId(lineId)
+        && isWarehouseStaff()
+        && get(/databases/$(database)/documents/stock_issues/$(existing().issue_id)).data.status == 'draft';
+    }
+
+    // 9. Department Stock Returns
+    match /stock_returns/{returnId} {
+      allow get: if isValidId(returnId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(returnId)
+        && (isWarehouseStaff() || currentRole() == 'department_user')
+        && isValidStockReturn(incoming())
+        && incoming().id == returnId
+        && incoming().created_by == request.auth.uid
+        && incoming().received_by == request.auth.uid
+        && incoming().status == 'pending_inspection'
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && exists(/databases/$(database)/documents/departments/$(incoming().department_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(returnId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidStockReturn(incoming())
+        && incoming().id == existing().id
+        && incoming().created_by == existing().created_by
+        && incoming().received_by == existing().received_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && existing().status == 'pending_inspection'
+        && incoming().status in ['accepted', 'quarantined', 'rejected', 'scrapped']
+        && incoming().inspected_by == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'inspected_by', 'inspected_at', 'rejection_reason', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /stock_return_items/{lineId} {
+      allow get: if isValidId(lineId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.return_id is string;
+      allow create: if isValidId(lineId)
+        && (isWarehouseStaff() || currentRole() == 'department_user')
+        && isValidStockReturnItem(incoming())
+        && incoming().id == lineId
+        && incoming().inspection_result == 'pending'
+        && getAfter(/databases/$(database)/documents/stock_returns/$(incoming().return_id)).data.status == 'pending_inspection'
+        && incoming().created_at == request.time;
+      allow update: if isValidId(lineId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidStockReturnItem(incoming())
+        && incoming().id == existing().id
+        && incoming().return_id == existing().return_id
+        && incoming().created_at == existing().created_at
+        && existing().inspection_result == 'pending'
+        && incoming().inspection_result in ['accepted', 'quarantined', 'rejected', 'scrapped']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['inspection_result', 'rejection_reason']);
+      allow delete: if false;
+    }
+
+    // 10. Physical Inventory Counts & Stock Adjustments
+    match /inventory_counts/{countId} {
+      allow get: if isValidId(countId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(countId)
+        && isWarehouseStaff()
+        && isValidInventoryCount(incoming())
+        && incoming().id == countId
+        && incoming().created_by == request.auth.uid
+        && incoming().counted_by == request.auth.uid
+        && incoming().status in ['draft', 'in_progress']
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(countId)
+        && isValidInventoryCount(incoming())
+        && incoming().id == existing().id
+        && incoming().created_by == existing().created_by
+        && incoming().counted_by == existing().counted_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && (
+          (isWarehouseStaff()
+            && existing().status in ['draft', 'in_progress', 'rejected']
+            && incoming().status in ['in_progress', 'pending_approval']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updated_at']))
+          ||
+          (isApproverOrManager()
+            && existing().status == 'pending_approval'
+            && existing().created_by != request.auth.uid
+            && existing().counted_by != request.auth.uid
+            && incoming().approved_by == request.auth.uid
+            && incoming().status in ['approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewed_by', 'approved_by', 'approved_at', 'rejection_reason', 'updated_at']))
+        );
+      allow delete: if false;
+    }
+
+    match /inventory_count_items/{lineId} {
+      allow get: if isValidId(lineId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.count_id is string;
+      allow create: if isValidId(lineId)
+        && isWarehouseStaff()
+        && isValidInventoryCountItem(incoming())
+        && incoming().id == lineId
+        && getAfter(/databases/$(database)/documents/inventory_counts/$(incoming().count_id)).data.status in ['draft', 'in_progress']
+        && incoming().created_at == request.time;
+      allow update: if isValidId(lineId)
+        && isWarehouseStaff()
+        && isValidInventoryCountItem(incoming())
+        && incoming().id == existing().id
+        && incoming().count_id == existing().count_id
+        && incoming().book_quantity == existing().book_quantity
+        && incoming().created_at == existing().created_at
+        && get(/databases/$(database)/documents/inventory_counts/$(existing().count_id)).data.status in ['draft', 'in_progress', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['actual_quantity', 'variance_quantity', 'notes']);
+      allow delete: if false;
+    }
+
+    match /stock_adjustments/{adjustmentId} {
+      allow get: if isValidId(adjustmentId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(adjustmentId)
+        && (isWarehouseStaff() || isApproverOrManager())
+        && isValidStockAdjustment(incoming())
+        && incoming().id == adjustmentId
+        && (
+          incoming().created_by == request.auth.uid
+          || (
+            isApproverOrManager()
+            && incoming().inventory_count_id is string
+            && get(/databases/$(database)/documents/inventory_counts/$(incoming().inventory_count_id)).data.counted_by == incoming().created_by
+            && incoming().created_by != request.auth.uid
+          )
+        )
+        && incoming().status == 'pending_approval'
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && exists(/databases/$(database)/documents/items/$(incoming().item_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(adjustmentId)
+        && isApproverOrManager()
+        && isValidStockAdjustment(incoming())
+        && incoming().id == existing().id
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && existing().status == 'pending_approval'
+        && existing().created_by != request.auth.uid
+        && incoming().approved_by == request.auth.uid
+        && incoming().status in ['posted', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approved_by', 'approved_at', 'posted_at', 'rejection_reason', 'updated_at']);
+      allow delete: if false;
+    }
+
+    // 11. Equipment Assets, Movements & Maintenance
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.asset_code is string;
+      allow create: if isValidId(assetId)
+        && isWarehouseStaff()
+        && isValidAsset(incoming())
+        && incoming().id == assetId
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(assetId)
+        && isWarehouseStaff()
+        && isValidAsset(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name_ar', 'name_en', 'category', 'manufacturer', 'model', 'serial_number', 'barcode',
+          'purchase_receiving_ref', 'receiving_date', 'department_id', 'current_location',
+          'custodian_name', 'custodian_user_id', 'condition', 'status', 'warranty_expiry',
+          'next_maintenance_date', 'attachments', 'notes', 'updated_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /asset_movements/{movementId} {
+      allow get: if isValidId(movementId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.asset_id is string;
+      allow create: if isValidId(movementId)
+        && isWarehouseStaff()
+        && isValidAssetMovement(incoming())
+        && incoming().id == movementId
+        && existsAfter(/databases/$(database)/documents/assets/$(incoming().asset_id))
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /asset_maintenance/{maintenanceId} {
+      allow get: if isValidId(maintenanceId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.asset_id is string;
+      allow create: if isValidId(maintenanceId)
+        && (isWarehouseStaff() || currentRole() == 'department_user')
+        && isValidAssetMaintenance(incoming())
+        && incoming().id == maintenanceId
+        && exists(/databases/$(database)/documents/assets/$(incoming().asset_id))
+        && incoming().created_at == request.time
+        && incoming().updated_at == request.time;
+      allow update: if isValidId(maintenanceId)
+        && isWarehouseStaff()
+        && isValidAssetMaintenance(incoming())
+        && incoming().id == existing().id
+        && incoming().asset_id == existing().asset_id
+        && incoming().created_at == existing().created_at
+        && incoming().updated_at == request.time
+        && existing().status in ['open', 'in_progress']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['assigned_technician', 'start_date', 'completion_date', 'next_due_date', 'maintenance_result', 'parts_used', 'status', 'notes', 'attachments', 'updated_at']);
+      allow delete: if false;
+    }
+
+    // 12. Immutable Approval History & Audit Logs
+    match /approval_history/{recordId} {
+      allow get: if isValidId(recordId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.document_type is string;
+      allow create: if isValidId(recordId)
+        && (isApproverOrManager() || isWarehouseStaff())
+        && isValidApprovalHistory(incoming())
+        && incoming().id == recordId
+        && incoming().decided_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isPrivilegedUserReader();
+      allow list: if isPrivilegedUserReader() && resource.data.action is string;
+      allow create: if isValidId(logId)
+        && (isActiveUser() || isBootstrappedAdminEmail())
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 13. Excel & PDF Import History
+    match /import_batches/{batchId} {
+      allow get: if isValidId(batchId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.import_type is string;
+      allow create: if isValidId(batchId)
+        && isWarehouseStaff()
+        && isValidImportBatch(incoming())
+        && incoming().id == batchId
+        && incoming().created_at == request.time;
+      allow update: if isValidId(batchId)
+        && isWarehouseStaff()
+        && isValidImportBatch(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly(['inserted_items', 'updated_items', 'opening_balances_posted', 'skipped_duplicates', 'error_rows', 'status', 'errors_summary']);
+      allow delete: if false;
+    }
+
+    match /pdf_import_batches/{batchId} {
+      allow get: if isValidId(batchId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.warehouse_id is string;
+      allow create: if isValidId(batchId)
+        && isWarehouseStaff()
+        && isValidPdfImportBatch(incoming())
+        && incoming().id == batchId
+        && incoming().status == 'pending_review'
+        && exists(/databases/$(database)/documents/warehouses/$(incoming().warehouse_id))
+        && incoming().created_at == request.time;
+      allow update: if isValidId(batchId)
+        && isWarehouseStaff()
+        && isValidPdfImportBatch(incoming())
+        && incoming().id == existing().id
+        && incoming().created_at == existing().created_at
+        && existing().status in ['pending_review', 'processing', 'failed']
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'new_items_count', 'existing_matched_count', 'excluded_count', 'imported_count',
+          'failed_count', 'total_quantity', 'linked_receipt_id', 'linked_receipt_number',
+          'status', 'errors_summary', 'imported_by_name', 'posted_at'
+        ]);
+      allow delete: if false;
+    }
+
+    match /pdf_import_rows/{rowId} {
+      allow get: if isValidId(rowId) && isActiveUser();
+      allow list: if isActiveUser() && resource.data.batch_id is string;
+      allow create: if isValidId(rowId)
+        && isWarehouseStaff()
+        && isValidPdfImportRow(incoming())
+        && incoming().id == rowId
+        && get(/databases/$(database)/documents/pdf_import_batches/$(incoming().batch_id)).data.status in ['pending_review', 'failed']
+        && incoming().created_at == request.time;
+      allow update: if isValidId(rowId)
+        && isWarehouseStaff()
+        && isValidPdfImportRow(incoming())
+        && incoming().id == existing().id
+        && incoming().batch_id == existing().batch_id
+        && incoming().created_at == existing().created_at
+        && get(/databases/$(database)/documents/pdf_import_batches/$(existing().batch_id)).data.status in ['pending_review', 'processing', 'failed']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['matched_item_id', 'row_status', 'error_message', 'movement_id', 'movement_number']);
+      allow delete: if false;
+    }
+
+    // 14. Spark-Compatible Private Attachment Store
+    match /stored_files/{fileId} {
+      allow get: if isValidId(fileId) && isActiveUser();
+      allow list: if false;
+      allow create: if isValidId(fileId)
+        && (isWarehouseStaff() || currentRole() == 'department_user' || currentRole() == 'approver')
+        && isValidStoredFile(incoming())
+        && incoming().id == fileId
+        && incoming().created_at == request.time;
+      allow update: if false;
+      allow delete: if false;
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(fileId) && isValidId(chunkId) && isActiveUser();
+        allow list: if isValidId(fileId) && isActiveUser() && resource.data.index >= 0;
+        allow create: if isValidId(fileId)
+          && isValidId(chunkId)
+          && (isWarehouseStaff() || currentRole() == 'department_user' || currentRole() == 'approver')
+          && isValidStoredFileChunk(incoming())
+          && getAfter(/databases/$(database)/documents/stored_files/$(fileId)).data.uploaded_by == request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

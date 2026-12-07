@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   Upload,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   ImportBatch,
   Item,
@@ -25,12 +24,19 @@ import {
   type SystemImportField,
 } from '../lib/excelImport';
 import { recordAuditLog } from '../lib/auditService';
+import {
+  commitOpeningBalanceFromImport,
+  createImportBatchRecord,
+  createItemWithOpeningBalance,
+  updateImportBatchRecord,
+  updateItemAndUnits,
+} from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface ExcelImportViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   storageLocations: StorageLocation[];
@@ -71,7 +77,6 @@ const FIELD_DEFINITIONS: Array<{
 
 export function ExcelImportView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   storageLocations,
@@ -207,22 +212,12 @@ export function ExcelImportView({
           .map((l) => [l.location_code.toUpperCase(), l.id])
       );
 
-      // First create an import batch header
-      const { data: batchHeader, error: batchErr } = await supabase
-        .from('import_batches')
-        .insert({
-          file_name: fileName,
-          import_type: includeOpeningBalance ? 'items_and_opening_balances' : 'items',
-          total_rows: normalizedRows.length,
-          error_rows: invalidRows.length,
-          status: 'completed',
-          errors_summary: commitErrors,
-          imported_by: userProfile.id,
-        })
-        .select()
-        .single();
-
-      if (batchErr) throw batchErr;
+      // First create an import batch header in Firestore
+      const batchId = await createImportBatchRecord(userProfile, {
+        file_name: fileName,
+        import_type: includeOpeningBalance ? 'items_and_opening_balances' : 'items',
+        total_rows: normalizedRows.length,
+      });
 
       for (const row of validRows) {
         try {
@@ -233,6 +228,7 @@ export function ExcelImportView({
             name_en: row.name_en,
             main_category: row.main_category,
             subcategory: row.subcategory,
+            description: '',
             unit_of_measure: row.unit_of_measure,
             manufacturer: row.manufacturer,
             model_number: row.model_number,
@@ -243,7 +239,7 @@ export function ExcelImportView({
             is_expiry_tracked: row.is_expiry_tracked,
             is_serialized: row.is_serialized,
             storage_requirements: row.storage_requirements,
-            status: 'active',
+            status: 'active' as const,
           };
 
           const existing = items.find(
@@ -252,54 +248,52 @@ export function ExcelImportView({
 
           let itemId: string;
           if (existing) {
-            const { error: updErr } = await supabase
-              .from('items')
-              .update(itemPayload)
-              .eq('id', existing.id);
-            if (updErr) throw updErr;
+            const extraUnits = (existing.item_units ?? [])
+              .filter((u) => u.unit_name.trim().toLowerCase() !== row.unit_of_measure.trim().toLowerCase())
+              .map((u) => ({
+                unit_name: u.unit_name,
+                conversion_factor: u.conversion_factor,
+                barcode: u.barcode || '',
+                is_default: false,
+              }));
+            await updateItemAndUnits(
+              userProfile,
+              existing,
+              {
+                ...itemPayload,
+                description: existing.description || '',
+              },
+              extraUnits
+            );
             itemId = existing.id;
             updatedItems += 1;
           } else {
-            const { data: ins, error: insErr } = await supabase
-              .from('items')
-              .insert({ ...itemPayload, created_by: userProfile.id })
-              .select()
-              .single();
-            if (insErr) throw insErr;
-            itemId = ins.id;
+            const created = await createItemWithOpeningBalance(userProfile, {
+              item: itemPayload,
+              opening: null,
+            });
+            itemId = created.item_id;
             insertedItems += 1;
           }
-
-          await supabase.from('item_units').upsert(
-            {
-              item_id: itemId,
-              unit_name: row.unit_of_measure,
-              conversion_factor: 1,
-              barcode: row.barcode,
-              is_default: true,
-            },
-            { onConflict: 'item_id,unit_name' }
-          );
 
           if (includeOpeningBalance && row.opening_quantity > 0) {
             const locId = row.storage_location_code
               ? locationByCode.get(row.storage_location_code.toUpperCase()) ?? null
               : null;
 
-            const { data: obRes, error: obErr } = await supabase.rpc('commit_opening_balance', {
-              p_warehouse_id: selectedWarehouse.id,
-              p_item_id: itemId,
-              p_location_id: locId,
-              p_batch_number: row.batch_number,
-              p_expiry_date: row.expiry_date,
-              p_serial_number: row.serial_number,
-              p_quantity: row.opening_quantity,
-              p_unit: row.unit_of_measure,
-              p_idempotency_key: row.opening_balance_key,
-              p_import_batch_id: batchHeader.id,
+            const obRes = await commitOpeningBalanceFromImport(userProfile, {
+              warehouse_id: selectedWarehouse.id,
+              item_id: itemId,
+              storage_location_id: locId,
+              batch_number: row.batch_number,
+              expiry_date: row.expiry_date,
+              serial_number: row.serial_number,
+              quantity: row.opening_quantity,
+              unit: row.unit_of_measure,
+              idempotency_key: row.opening_balance_key,
+              import_batch_id: batchId,
             });
-            if (obErr) throw obErr;
-            if (obRes?.skipped) {
+            if (obRes.skipped) {
               skippedDuplicates += 1;
             } else {
               openingBalancesPosted += 1;
@@ -308,28 +302,25 @@ export function ExcelImportView({
         } catch (rowErr) {
           commitErrors.push({
             row: row.rowIndex,
-            message: rowErr instanceof Error ? rowErr.message : 'Row commit failed',
+            message: formatFirebaseError(rowErr, lang),
           });
         }
       }
 
-      await supabase
-        .from('import_batches')
-        .update({
-          inserted_items: insertedItems,
-          updated_items: updatedItems,
-          opening_balances_posted: openingBalancesPosted,
-          skipped_duplicates: skippedDuplicates,
-          error_rows: commitErrors.length,
-          errors_summary: commitErrors,
-          status: commitErrors.length > 0 ? 'partial' : 'completed',
-        })
-        .eq('id', batchHeader.id);
+      await updateImportBatchRecord(batchId, {
+        inserted_items: insertedItems,
+        updated_items: updatedItems,
+        opening_balances_posted: openingBalancesPosted,
+        skipped_duplicates: skippedDuplicates,
+        error_rows: commitErrors.length,
+        errors_summary: commitErrors,
+        status: commitErrors.length > 0 ? 'partial' : 'completed',
+      });
 
-      await recordAuditLog(supabase, userProfile, {
+      await recordAuditLog(userProfile, {
         action: 'EXCEL_IMPORT',
         documentType: 'import_batch',
-        documentId: batchHeader.id,
+        documentId: batchId,
         documentNumber: fileName,
         newValues: {
           insertedItems,
@@ -352,7 +343,7 @@ export function ExcelImportView({
       setRawRows([]);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Import failed');
+      onNotify('error', formatFirebaseError(err, lang));
     } finally {
       setCommitting(false);
     }

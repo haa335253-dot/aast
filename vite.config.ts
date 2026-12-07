@@ -48,8 +48,8 @@ export default defineConfig(() => {
                 priority: 40,
               },
               {
-                name: 'supabase-vendor',
-                test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+                name: 'firebase-vendor',
+                test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/,
                 priority: 35,
               },
               {

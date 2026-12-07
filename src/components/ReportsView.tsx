@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { BarChart3, FileDown, FileSpreadsheet, Printer, Search } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   MAIN_CATEGORIES,
   type ApprovalHistoryRecord,
@@ -137,7 +136,6 @@ const GROUP_LABELS: Record<ReportGroup, { ar: string; en: string }> = {
 
 interface ReportsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   departments: Department[];
   items: Item[];
@@ -167,7 +165,6 @@ interface ReportPreviewRow {
 
 export function ReportsView({
   lang,
-  supabase,
   userProfile,
   departments,
   items,
@@ -1305,7 +1302,7 @@ export function ReportsView({
     try {
       const spec = buildReportPdfSpec(activeReportPrintInput, hospitalLogoDataUrl);
       const filename = await exportOfficialPdf(spec);
-      await recordPrintAuditEvent(supabase, userProfile, {
+      await recordPrintAuditEvent(userProfile, {
         mode: 'pdf',
         docCategory: 'report',
         documentNumber: spec.docNumberValue,
@@ -1526,7 +1523,6 @@ export function ReportsView({
 
       {printReportModalOpen && (
         <ReportPrintModal
-          supabase={supabase}
           userProfile={userProfile}
           reportInput={activeReportPrintInput}
           hospitalLogoDataUrl={hospitalLogoDataUrl}

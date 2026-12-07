@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, Plus, Power, X } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Department, EntityStatus, UserProfile } from '../types/erp';
 import { UI_TEXT, type Language } from '../lib/i18n';
 import { hasPermission } from '../lib/permissions';
-import { recordAuditLog } from '../lib/auditService';
+import { saveDepartment, toggleDepartmentStatus } from '../lib/erpMasterTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
@@ -12,7 +12,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface DepartmentsViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   departments: Department[];
   navigationIntent?: NavigationIntent | null;
@@ -31,7 +30,6 @@ const DEPT_TYPES = [
 
 export function DepartmentsView({
   lang,
-  supabase,
   userProfile,
   departments,
   navigationIntent,
@@ -138,7 +136,8 @@ export function DepartmentsView({
 
     setSaving(true);
     try {
-      const payload = {
+      await saveDepartment(userProfile, {
+        id: editingDept?.id,
         department_code: cleanCode,
         name_ar: nameAr.trim(),
         name_en: nameEn.trim(),
@@ -146,46 +145,18 @@ export function DepartmentsView({
         manager_name: managerName.trim(),
         contact_info: contactInfo.trim(),
         status,
-      };
-
-      if (editingDept) {
-        const { error } = await supabase
-          .from('departments')
-          .update(payload)
-          .eq('id', editingDept.id);
-        if (error) throw error;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'UPDATE_DEPARTMENT',
-          documentType: 'department',
-          documentId: editingDept.id,
-          documentNumber: cleanCode,
-          oldValues: editingDept as unknown as Record<string, unknown>,
-          newValues: payload,
-          details: `Updated department ${cleanCode}`,
-        });
-        onNotify('success', isAr ? 'تم تحديث بيانات القسم بنجاح' : 'Department updated');
-      } else {
-        const { data, error } = await supabase
-          .from('departments')
-          .insert({ ...payload, created_by: userProfile.id })
-          .select()
-          .single();
-        if (error) throw error;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'CREATE_DEPARTMENT',
-          documentType: 'department',
-          documentId: data?.id,
-          documentNumber: cleanCode,
-          newValues: payload,
-          details: `Created department ${cleanCode}`,
-        });
-        onNotify('success', isAr ? 'تمت إضافة القسم بنجاح' : 'Department created');
-      }
+      });
+      onNotify(
+        'success',
+        editingDept
+          ? isAr ? 'تم تحديث بيانات القسم بنجاح' : 'Department updated'
+          : isAr ? 'تمت إضافة القسم بنجاح' : 'Department created'
+      );
       setIsDirty(false);
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Save failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ القسم', en: 'Save failed' }));
     } finally {
       setSaving(false);
     }
@@ -193,24 +164,9 @@ export function DepartmentsView({
 
   const confirmToggleStatus = async () => {
     if (!canManage || !toggleTarget) return;
-    const d = toggleTarget;
-    const nextStatus: EntityStatus = d.status === 'active' ? 'inactive' : 'active';
     setToggling(true);
     try {
-      const { error } = await supabase
-        .from('departments')
-        .update({ status: nextStatus })
-        .eq('id', d.id);
-      if (error) throw error;
-      await recordAuditLog(supabase, userProfile, {
-        action: nextStatus === 'active' ? 'ACTIVATE_DEPARTMENT' : 'DEACTIVATE_DEPARTMENT',
-        documentType: 'department',
-        documentId: d.id,
-        documentNumber: d.department_code,
-        oldValues: { status: d.status },
-        newValues: { status: nextStatus },
-        details: `Changed department ${d.department_code} status to ${nextStatus}`,
-      });
+      const nextStatus = await toggleDepartmentStatus(userProfile, toggleTarget);
       onNotify(
         'success',
         nextStatus === 'active'
@@ -224,7 +180,7 @@ export function DepartmentsView({
       setToggleTarget(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Status update failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل تحديث الحالة', en: 'Status update failed' }));
     } finally {
       setToggling(false);
     }

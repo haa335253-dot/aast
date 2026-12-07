@@ -1,5 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  onAuthStateChanged,
+  sendEmailVerification,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { collection, limit, onSnapshot, query } from 'firebase/firestore';
 import type {
   ApprovalHistoryRecord,
   Asset,
@@ -29,8 +35,22 @@ import type {
   Warehouse,
 } from './types/erp';
 import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
-import { initSupabaseClient } from './lib/supabaseClient';
-import { classifySupabaseError, formatSupabaseError } from './lib/supabaseError';
+import {
+  db,
+  firebaseAuth,
+  firebaseConfigValid,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from './lib/firebaseClient';
+import { classifyFirebaseError, formatFirebaseError } from './lib/firebaseError';
+import {
+  ensureBootstrappedAdminProfile,
+  ensureBootstrapSeeded,
+  fetchHospitalSettings,
+  fetchUserProfileByUid,
+  loadAllErpData,
+} from './lib/erpDataService';
 import type { Language } from './lib/i18n';
 import { canAccessSection } from './lib/permissions';
 import {
@@ -123,7 +143,9 @@ export default function App() {
   });
 
   const [bootLoading, setBootLoading] = useState(true);
-  const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseReady, setFirebaseReady] = useState(firebaseConfigValid);
+  const [pendingVerificationUser, setPendingVerificationUser] = useState<{ email: string } | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [authError, setAuthError] = useState('');
   const [dataError, setDataError] = useState<DataLoadErrorState | null>(null);
@@ -132,7 +154,7 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
-  // ERP Data State (100% from Supabase)
+  // ERP Data State (100% from Firebase Cloud Firestore)
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [storageLocations, setStorageLocations] = useState<StorageLocation[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -196,415 +218,212 @@ export default function App() {
 
   const toggleLang = () => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'));
 
-  const loadSystemAndClient = useCallback(async () => {
+  const loadHospitalSettingsOnly = useCallback(async () => {
     try {
-      const client = await initSupabaseClient();
-      setSupabase(client);
-      if (client) {
-        setAuthError('');
-      }
-      return client;
-    } catch (err) {
-      console.error('[AAST ERP] Failed to initialize Supabase client:', err);
-      setSupabase(null);
-      return null;
-    }
-  }, []);
-
-  const loadHospitalSettings = useCallback(async (client: SupabaseClient) => {
-    try {
-      const { data, error } = await client
-        .from('hospital_settings')
-        .select('*')
-        .eq('id', '00000000-0000-0000-0000-000000000001')
-        .maybeSingle();
-
-      if (error) {
-        console.error('[AAST ERP] Unable to load hospital_settings:', error);
-        return;
-      }
-      if (data) {
-        setHospitalSettings(data as HospitalSettings);
-      }
+      const settings = await fetchHospitalSettings();
+      setHospitalSettings(settings);
     } catch (err) {
       console.error('[AAST ERP] Hospital settings request failed:', err);
     }
   }, []);
 
-  const loadAllErpData = useCallback(async (client: SupabaseClient) => {
-    const [
-      whRes,
-      locRes,
-      deptRes,
-      supRes,
-      itemsRes,
-      balRes,
-      batchRes,
-      recRes,
-      movRes,
-      auditRes,
-      usersRes,
-      impRes,
-      reqRes,
-      resRes,
-      issRes,
-      retRes,
-      cntRes,
-      adjRes,
-      assetRes,
-      assetMovRes,
-      maintRes,
-      appHistRes,
-      catRes,
-      pdfImpRes,
-    ] = await Promise.all([
-      client.from('warehouses').select('*').order('warehouse_code'),
-      client.from('storage_locations').select('*').order('location_code'),
-      client.from('departments').select('*').order('department_code'),
-      client.from('suppliers').select('*').order('supplier_code'),
-      client.from('items').select('*, item_units(*)').order('item_code'),
-      client.from('inventory_balances').select('*, items(*), warehouses(*)'),
-      client.from('inventory_batches').select('*, items(*), storage_locations(*), warehouses(*)'),
-      client
-        .from('stock_receipts')
-        .select(
-          '*, suppliers(*), warehouses(*), stock_receipt_items(*, items(*), storage_locations(*)), receiver:user_profiles!stock_receipts_received_by_fkey(*)'
-        )
-        .order('created_at', { ascending: false }),
-      client
-        .from('stock_movements')
-        .select('*, items(*), storage_locations(*), departments(*)')
-        .order('created_at', { ascending: false })
-        .limit(500),
-      client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(400),
-      client
-        .from('user_profiles')
-        .select('*, departments(name_ar, name_en)')
-        .order('created_at', { ascending: false }),
-      client.from('import_batches').select('*').order('created_at', { ascending: false }).limit(50),
-      client
-        .from('issue_requests')
-        .select(
-          '*, departments(*), warehouses(*), issue_request_items(*, items(*)), requester:user_profiles!issue_requests_requested_by_fkey(*), approver:user_profiles!issue_requests_approved_by_fkey(*)'
-        )
-        .order('created_at', { ascending: false }),
-      client
-        .from('stock_reservations')
-        .select('*, items(*), inventory_batches(*)')
-        .order('created_at', { ascending: false }),
-      client
-        .from('stock_issues')
-        .select(
-          '*, departments(*), warehouses(*), issue_requests(request_number, reason, requested_by, approved_by), stock_issue_items(*, items(*), storage_locations(*)), issuer:user_profiles!stock_issues_issued_by_fkey(*)'
-        )
-        .order('created_at', { ascending: false }),
-      client
-        .from('stock_returns')
-        .select('*, departments(*), warehouses(*), stock_return_items(*, items(*), storage_locations(*))')
-        .order('created_at', { ascending: false }),
-      client
-        .from('inventory_counts')
-        .select('*, warehouses(*), inventory_count_items(*, items(*), storage_locations(*))')
-        .order('created_at', { ascending: false }),
-      client
-        .from('stock_adjustments')
-        .select('*, items(*), warehouses(*)')
-        .order('created_at', { ascending: false }),
-      client.from('assets').select('*, departments(*)').order('asset_code'),
-      client
-        .from('asset_movements')
-        .select(
-          '*, assets(*), from_department:departments!asset_movements_from_department_id_fkey(*), to_department:departments!asset_movements_to_department_id_fkey(*)'
-        )
-        .order('created_at', { ascending: false })
-        .limit(500),
-      client
-        .from('asset_maintenance')
-        .select('*, assets(*)')
-        .order('created_at', { ascending: false }),
-      client
-        .from('approval_history')
-        .select('*')
-        .order('decided_at', { ascending: false })
-        .limit(500),
-      client
-        .from('item_categories')
-        .select('*')
-        .order('is_system', { ascending: false })
-        .order('name'),
-      client
-        .from('pdf_import_batches')
-        .select('*, warehouses(*), suppliers(*)')
-        .order('created_at', { ascending: false })
-        .limit(50),
-      loadHospitalSettings(client),
-    ]);
-
-    if (whRes.data) setWarehouses(whRes.data as Warehouse[]);
-    if (locRes.data) setStorageLocations(locRes.data as StorageLocation[]);
-    if (deptRes.data) setDepartments(deptRes.data as Department[]);
-    if (supRes.data) setSuppliers(supRes.data as Supplier[]);
-    if (itemsRes.data) setItems(itemsRes.data as Item[]);
-    if (balRes.data) setBalances(balRes.data as InventoryBalance[]);
-    if (batchRes.data) setBatches(batchRes.data as InventoryBatch[]);
-    if (recRes.data) setReceipts(recRes.data as StockReceipt[]);
-    if (movRes.data) setMovements(movRes.data as StockMovement[]);
-    if (auditRes.data) setAuditLogs(auditRes.data as AuditLog[]);
-    if (usersRes.data) setUsers(usersRes.data as UserProfile[]);
-    if (impRes.data) setImportBatches(impRes.data as ImportBatch[]);
-
-    if (reqRes.data) setIssueRequests(reqRes.data as IssueRequest[]);
-    if (resRes.data) setReservations(resRes.data as StockReservation[]);
-    if (issRes.data) setStockIssues(issRes.data as StockIssue[]);
-    if (retRes.data) setStockReturns(retRes.data as StockReturn[]);
-    if (cntRes.data) setInventoryCounts(cntRes.data as InventoryCount[]);
-    if (adjRes.data) setStockAdjustments(adjRes.data as StockAdjustment[]);
-    if (assetRes.data) setAssets(assetRes.data as Asset[]);
-    if (assetMovRes.data) setAssetMovements(assetMovRes.data as AssetMovement[]);
-    if (maintRes.data) setAssetMaintenances(maintRes.data as AssetMaintenance[]);
-    if (appHistRes.data) setApprovalHistory(appHistRes.data as ApprovalHistoryRecord[]);
-    if (catRes.data) setItemCategories(catRes.data as ItemCategoryRecord[]);
-    if (pdfImpRes.data) setPdfImportBatches(pdfImpRes.data as PdfImportBatch[]);
-
-    const queryErrors = [
-      whRes.error,
-      locRes.error,
-      deptRes.error,
-      supRes.error,
-      itemsRes.error,
-      balRes.error,
-      batchRes.error,
-      recRes.error,
-      movRes.error,
-      auditRes.error,
-      usersRes.error,
-      impRes.error,
-      reqRes.error,
-      resRes.error,
-      issRes.error,
-      retRes.error,
-      cntRes.error,
-      adjRes.error,
-      assetRes.error,
-      assetMovRes.error,
-      maintRes.error,
-      appHistRes.error,
-      catRes.error,
-      pdfImpRes.error,
-    ].filter((err): err is NonNullable<typeof err> => Boolean(err));
-
-    if (queryErrors.length > 0) {
-      const firstErr = queryErrors[0];
-      const category = classifySupabaseError(firstErr);
-      console.error('[AAST ERP Data Load Error]', {
-        count: queryErrors.length,
-        category,
-        firstErr,
-      });
-
-      if (category === 'network') {
-        setDataError({
-          isNetwork: true,
-          message:
-            lang === 'ar'
-              ? 'تعذر الاتصال بخادم قاعدة البيانات لتحميل أحدث البيانات. تحقق من اتصال الإنترنت وحاول مجددًا.'
-              : 'Unable to reach the database server to load latest data. Check your internet connection and retry.',
-        });
-      } else if (category === 'schema') {
-        console.error(
-          '[AAST ERP Schema Hint] One or more tables or columns are missing in Supabase. Run supabase/setup.sql once in the Supabase SQL Editor.'
-        );
-        setDataError({
-          isNetwork: false,
-          message:
-            lang === 'ar'
-              ? 'بنية قاعدة البيانات غير مكتملة حاليًا. يرجى التواصل مع مدير النظام لتشغيل ملف التهيئة.'
-              : 'Database schema is incomplete. Please contact your system administrator.',
-        });
-      } else {
-        setDataError({
-          isNetwork: false,
-          message: formatSupabaseError(firstErr, lang),
-        });
-      }
-      return;
-    }
-
-    setDataError(null);
-    setLastRefreshedAt(new Date().toISOString());
-  }, [lang, loadHospitalSettings]);
-
-  const syncUserSession = useCallback(
-    async (client: SupabaseClient, recordSignInEvent: boolean = false) => {
-      setAuthError('');
-      const { data: sessionData, error: sessionErr } = await client.auth.getSession();
-      if (sessionErr) {
-        const category = classifySupabaseError(sessionErr);
-        console.error('[AAST ERP Session Error]', sessionErr);
-        setAuthError(
-          category === 'network'
-            ? lang === 'ar'
-              ? 'تعذر التحقق من الجلسة بسبب انقطاع الاتصال بالخادم.'
-              : 'Unable to verify session due to a server connection error.'
-            : formatSupabaseError(sessionErr, lang)
-        );
-        setUserProfile(null);
-        return;
-      }
-
-      const sessionUser = sessionData.session?.user;
-      if (!sessionUser) {
-        setUserProfile(null);
-        return;
-      }
-
-      const { data: profile, error } = await client
-        .from('user_profiles')
-        .select('*, departments(name_ar, name_en)')
-        .eq('id', sessionUser.id)
-        .single();
-
-      if (error || !profile) {
-        const category = classifySupabaseError(error);
-        console.error('[AAST ERP User Profile Lookup Error]', { category, error });
-
-        if (category === 'schema') {
-          console.error(
-            '[AAST ERP Schema Hint] Table public.user_profiles is missing or outdated. Run supabase/setup.sql in Supabase SQL Editor.'
-          );
-          setAuthError(
-            lang === 'ar'
-              ? 'خدمة قاعدة البيانات قيد التهيئة أو الصيانة حاليًا. يرجى التواصل مع مسؤول النظام.'
-              : 'Database service is not initialized yet. Please contact your system administrator.'
-          );
-        } else if (category === 'network') {
-          setAuthError(
-            lang === 'ar'
-              ? 'تعذر الاتصال بخادم قاعدة البيانات. تحقق من الشبكة وأعد المحاولة.'
-              : 'Unable to reach the database server. Check your connection and try again.'
-          );
-        } else {
-          setAuthError(
-            lang === 'ar'
-              ? 'تعذر العثور على ملف صلاحيات المستخدم في قاعدة البيانات.'
-              : 'User profile not found in database.'
-          );
-        }
-        setUserProfile(null);
-        return;
-      }
-
-      if (!profile.is_active) {
-        setAuthError(
-          lang === 'ar'
-            ? 'تم إيقاف هذا الحساب. يرجى التواصل مع مدير النظام.'
-            : 'This account has been deactivated. Contact your Super Admin.'
-        );
-        await client.auth.signOut();
-        setUserProfile(null);
-        return;
-      }
-
-      const typedProfile = profile as UserProfile;
-      setUserProfile(typedProfile);
-
-      if (recordSignInEvent && loginAuditLoggedRef.current !== sessionUser.id) {
-        loginAuditLoggedRef.current = sessionUser.id;
-        await recordAuditLog(client, typedProfile, {
-          action: 'USER_LOGIN',
-          documentType: 'auth_session',
-          documentId: typedProfile.id,
-          documentNumber: typedProfile.email,
-          details: `User signed in (${typedProfile.role})`,
-        });
-      }
-
+  const loadAllErpDataForProfile = useCallback(
+    async (profile: UserProfile) => {
       try {
-        await loadAllErpData(client);
+        const [snapshot, settings] = await Promise.all([
+          loadAllErpData(profile),
+          fetchHospitalSettings(),
+        ]);
+        setWarehouses(snapshot.warehouses);
+        setStorageLocations(snapshot.storageLocations);
+        setDepartments(snapshot.departments);
+        setSuppliers(snapshot.suppliers);
+        setItems(snapshot.items);
+        setBalances(snapshot.balances);
+        setBatches(snapshot.batches);
+        setReceipts(snapshot.receipts);
+        setMovements(snapshot.movements);
+        setAuditLogs(snapshot.auditLogs);
+        setUsers(snapshot.userProfiles);
+        setImportBatches(snapshot.importBatches);
+        setIssueRequests(snapshot.issueRequests);
+        setReservations(snapshot.reservations);
+        setStockIssues(snapshot.stockIssues);
+        setStockReturns(snapshot.stockReturns);
+        setInventoryCounts(snapshot.inventoryCounts);
+        setStockAdjustments(snapshot.stockAdjustments);
+        setAssets(snapshot.assets);
+        setAssetMovements(snapshot.assetMovements);
+        setAssetMaintenances(snapshot.assetMaintenance);
+        setApprovalHistory(snapshot.approvalHistory);
+        setItemCategories(snapshot.itemCategories);
+        setPdfImportBatches(snapshot.pdfImportBatches);
+        setHospitalSettings(settings);
+        setDataError(null);
+        setLastRefreshedAt(new Date().toISOString());
       } catch (err) {
-        console.error('[AAST ERP Initial Data Load Failed]', err);
+        const category = classifyFirebaseError(err);
+        console.error('[AAST ERP Data Load Error]', { category, err });
         setDataError({
-          isNetwork: classifySupabaseError(err) === 'network',
-          message: formatSupabaseError(err, lang),
+          isNetwork: category === 'network',
+          message: formatFirebaseError(err, lang),
         });
       }
     },
-    [lang, loadAllErpData]
+    [lang]
   );
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const client = await loadSystemAndClient();
-      if (active && client) {
-        await syncUserSession(client, false);
-      }
-      if (active) setBootLoading(false);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [loadSystemAndClient, syncUserSession]);
+  const syncFirebaseUser = useCallback(
+    async (fbUser: User | null, recordSignInEvent: boolean = false) => {
+      setAuthError('');
+      setPendingVerificationUser(null);
 
-  // Listen to Supabase Auth state changes and Realtime inventory updates
-  useEffect(() => {
-    if (!supabase) return;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
+      if (!fbUser) {
         loginAuditLoggedRef.current = null;
         setUserProfile(null);
+        return;
+      }
+
+      if (!fbUser.emailVerified) {
+        setPendingVerificationUser({ email: fbUser.email || '' });
+        setUserProfile(null);
+        return;
+      }
+
+      try {
+        // Ensure bootstrapped Super Admin profile exists on first Google login
+        let profile = await ensureBootstrappedAdminProfile(fbUser);
+        if (!profile) {
+          profile = await fetchUserProfileByUid(fbUser.uid);
+        }
+
+        if (!profile) {
+          setAuthError(
+            lang === 'ar'
+              ? 'تمت المصادقة عبر Firebase بنجاح، لكن لم يتم إعداد ملف الصلاحيات لهذا الحساب بعد. يرجى مراجعة مدير النظام.'
+              : 'Signed in via Firebase Auth, but no ERP role profile has been provisioned for this account yet. Contact your Super Admin.'
+          );
+          await signOut(firebaseAuth).catch(() => undefined);
+          setUserProfile(null);
+          return;
+        }
+
+        if (!profile.is_active) {
+          setAuthError(
+            lang === 'ar'
+              ? 'تم إيقاف هذا الحساب. يرجى التواصل مع مدير النظام.'
+              : 'This account has been deactivated. Contact your Super Admin.'
+          );
+          await signOut(firebaseAuth).catch(() => undefined);
+          setUserProfile(null);
+          return;
+        }
+
+        setUserProfile(profile);
+
+        if (recordSignInEvent && loginAuditLoggedRef.current !== fbUser.uid) {
+          loginAuditLoggedRef.current = fbUser.uid;
+          await recordAuditLog(profile, {
+            action: 'USER_LOGIN',
+            documentType: 'auth_session',
+            documentId: profile.id,
+            documentNumber: profile.email,
+            details: `User signed in via Firebase Auth (${profile.role})`,
+          }).catch(() => undefined);
+        }
+
+        await ensureBootstrapSeeded(profile);
+        await loadAllErpDataForProfile(profile);
+      } catch (err) {
+        const category = classifyFirebaseError(err);
+        console.error('[AAST ERP User Profile Sync Error]', { category, err });
+        setAuthError(formatFirebaseError(err, lang));
+        setUserProfile(null);
+      }
+    },
+    [lang, loadAllErpDataForProfile]
+  );
+
+  const retryConnectionAndSync = useCallback(async () => {
+    const conn = await testConnection();
+    const ok = firebaseConfigValid && conn.reachable;
+    setFirebaseReady(ok);
+    if (ok && firebaseAuth.currentUser) {
+      await syncFirebaseUser(firebaseAuth.currentUser, false);
+    }
+  }, [syncFirebaseUser]);
+
+  // Listen to Firebase Auth state changes cleanly on mount
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const conn = await testConnection();
+      if (active) {
+        setFirebaseReady(firebaseConfigValid && conn.reachable);
+      }
+    })();
+
+    const unsubscribe = onAuthStateChanged(firebaseAuth, async (fbUser) => {
+      if (!active) return;
+      await syncFirebaseUser(fbUser, false);
+      if (active) {
+        setAuthReady(true);
+        setBootLoading(false);
       }
     });
 
-    const channel = supabase
-      .channel('aast-inventory-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_receipts' }, () => {
-        loadAllErpData(supabase);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory_balances' }, () => {
-        loadAllErpData(supabase);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'issue_requests' }, () => {
-        loadAllErpData(supabase);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_issues' }, () => {
-        loadAllErpData(supabase);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_adjustments' }, () => {
-        loadAllErpData(supabase);
-      })
-      .subscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [syncFirebaseUser]);
+
+  // Bounded Firestore real-time listener on issue_requests (only after authReady && userProfile)
+  useEffect(() => {
+    if (!authReady || !userProfile) return;
+    let isFirstSnapshot = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const q = query(collection(db, 'issue_requests'), limit(50));
+    const unsubscribe = onSnapshot(
+      q,
+      () => {
+        if (isFirstSnapshot) {
+          isFirstSnapshot = false;
+          return;
+        }
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          void loadAllErpDataForProfile(userProfile);
+        }, 600);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'issue_requests');
+      }
+    );
 
     return () => {
-      subscription.unsubscribe();
-      supabase.removeChannel(channel);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
     };
-  }, [supabase, loadAllErpData]);
+  }, [authReady, userProfile, loadAllErpDataForProfile]);
 
   const handleRefresh = useCallback(async () => {
-    if (!supabase) return;
+    if (!userProfile) return;
     setRetryingData(true);
     try {
-      await loadAllErpData(supabase);
-    } catch (err) {
-      console.error('[AAST ERP Refresh Failed]', err);
-      setDataError({
-        isNetwork: classifySupabaseError(err) === 'network',
-        message: formatSupabaseError(err, lang),
-      });
+      await loadAllErpDataForProfile(userProfile);
     } finally {
       setRetryingData(false);
     }
-  }, [supabase, loadAllErpData, lang]);
+  }, [userProfile, loadAllErpDataForProfile]);
 
   // Monitor browser online/offline state and re-sync on reconnect
   useEffect(() => {
     const onOnline = () => {
       setIsOnline(true);
-      if (supabase && userProfile) {
-        void loadAllErpData(supabase).catch(() => undefined);
+      if (userProfile) {
+        void loadAllErpDataForProfile(userProfile).catch(() => undefined);
       }
     };
     const onOffline = () => setIsOnline(false);
@@ -615,13 +434,12 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [supabase, userProfile, loadAllErpData]);
+  }, [userProfile, loadAllErpDataForProfile]);
 
   const handleSignOut = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
+    await signOut(firebaseAuth).catch(() => undefined);
     loginAuditLoggedRef.current = null;
+    setPendingVerificationUser(null);
     setUserProfile(null);
     setActiveSection('dashboard');
     setNavigationIntent(null);
@@ -724,24 +542,31 @@ export default function App() {
     );
   }
 
-  if (!supabase || !userProfile) {
+  if (!firebaseReady || !userProfile) {
     return (
       <>
         <AuthAndSetupView
           lang={lang}
           onToggleLang={toggleLang}
-          supabase={supabase}
+          firebaseReady={firebaseReady}
           authError={authError}
-          onRetryInit={async () => {
-            const client = await loadSystemAndClient();
-            if (client) {
-              await syncUserSession(client, false);
+          pendingVerificationUser={pendingVerificationUser}
+          onRetryInit={retryConnectionAndSync}
+          onSignedIn={async () => {
+            await syncFirebaseUser(firebaseAuth.currentUser, true);
+          }}
+          onResendVerification={async () => {
+            if (firebaseAuth.currentUser) {
+              await sendEmailVerification(firebaseAuth.currentUser);
             }
           }}
-          onSignedIn={async () => {
-            const client = supabase ?? (await loadSystemAndClient());
-            if (client) await syncUserSession(client, true);
+          onCheckVerification={async () => {
+            if (firebaseAuth.currentUser) {
+              await firebaseAuth.currentUser.reload();
+              await syncFirebaseUser(firebaseAuth.currentUser, true);
+            }
           }}
+          onSignOutPending={handleSignOut}
         />
         <ToastBanner
           toasts={toasts}
@@ -840,7 +665,6 @@ export default function App() {
         {resolvedSection === 'items' && (
           <ItemsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             items={items}
             balances={balances}
@@ -862,7 +686,6 @@ export default function App() {
         {resolvedSection === 'inventory' && (
           <InventoryView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             storageLocations={storageLocations}
@@ -881,7 +704,6 @@ export default function App() {
         {resolvedSection === 'receiving' && (
           <StockReceivingView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             storageLocations={storageLocations}
@@ -899,7 +721,6 @@ export default function App() {
         {resolvedSection === 'issue_requests' && (
           <IssueRequestsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             departments={departments}
@@ -921,7 +742,6 @@ export default function App() {
         {resolvedSection === 'direct_issue' && (
           <StockIssuingView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             departments={departments}
@@ -944,7 +764,6 @@ export default function App() {
         {resolvedSection === 'returns' && (
           <ReturnsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             storageLocations={storageLocations}
@@ -962,7 +781,6 @@ export default function App() {
         {resolvedSection === 'stock_count' && (
           <StockCountAndAdjustmentsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             storageLocations={storageLocations}
@@ -982,7 +800,6 @@ export default function App() {
         {resolvedSection === 'equipment' && (
           <EquipmentAssetsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             departments={departments}
             users={users}
@@ -999,7 +816,6 @@ export default function App() {
         {resolvedSection === 'departments' && (
           <DepartmentsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             departments={departments}
             navigationIntent={navigationIntent}
@@ -1011,7 +827,6 @@ export default function App() {
         {resolvedSection === 'suppliers' && (
           <SuppliersView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             suppliers={suppliers}
             navigationIntent={navigationIntent}
@@ -1023,7 +838,6 @@ export default function App() {
         {resolvedSection === 'reports' && (
           <ReportsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             departments={departments}
             items={items}
@@ -1069,7 +883,6 @@ export default function App() {
         {resolvedSection === 'users' && (
           <UsersAndAuditView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             users={users}
             departments={departments}
@@ -1082,7 +895,6 @@ export default function App() {
         {resolvedSection === 'excel_import' && (
           <ExcelImportView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             storageLocations={storageLocations}
@@ -1096,7 +908,6 @@ export default function App() {
         {resolvedSection === 'pdf_import' && (
           <PdfImportView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             suppliers={suppliers}
@@ -1111,14 +922,11 @@ export default function App() {
         {resolvedSection === 'settings' && (
           <SettingsView
             lang={lang}
-            supabase={supabase}
             userProfile={userProfile}
             warehouses={warehouses}
             hospitalSettings={hospitalSettings}
             onRefresh={handleRefresh}
-            onRefreshHospitalSettings={() =>
-              supabase ? loadHospitalSettings(supabase) : Promise.resolve()
-            }
+            onRefreshHospitalSettings={loadHospitalSettingsOnly}
             onNotify={notify}
           />
         )}

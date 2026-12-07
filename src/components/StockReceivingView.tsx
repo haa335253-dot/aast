@@ -19,7 +19,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Item,
   ReceiptAttachment,
@@ -36,8 +35,15 @@ import { RECEIPT_STATUS_LABELS, UI_TEXT, type Language } from '../lib/i18n';
 import { canApproveDocument, hasPermission } from '../lib/permissions';
 import { canPrintOfficialDocument } from '../lib/printDocumentLogic';
 import { validateStockReceiptForPosting } from '../lib/inventoryRules';
-import { openPrivateAttachment, uploadPrivateAttachment } from '../lib/attachments';
-import { recordAuditLog } from '../lib/auditService';
+import { uploadPrivateAttachment } from '../lib/attachments';
+import {
+  approveStockReceipt,
+  postStockReceipt,
+  reverseStockReceipt,
+  saveStockReceipt,
+  submitStockReceiptForApproval,
+} from '../lib/erpWorkflowTransactions';
+import { formatFirebaseError } from '../lib/firebaseError';
 import type { NavigationIntent } from '../lib/erpUiLogic';
 import { BarcodeScannerModal } from './BarcodeTools';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
@@ -49,7 +55,6 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface StockReceivingViewProps {
   lang: Language;
-  supabase: SupabaseClient;
   userProfile: UserProfile;
   warehouses: Warehouse[];
   storageLocations: StorageLocation[];
@@ -83,7 +88,6 @@ type WizardStep = 1 | 2 | 3 | 4 | 5;
 
 export function StockReceivingView({
   lang,
-  supabase,
   userProfile,
   warehouses,
   storageLocations,
@@ -243,12 +247,12 @@ export function StockReceivingView({
     if (!file) return;
     setUploadingFile(true);
     try {
-      const att = await uploadPrivateAttachment(supabase, file, 'receipts');
+      const att = await uploadPrivateAttachment(file, 'receipts');
       setAttachments((prev) => [...prev, att]);
       setFormDirty(true);
       onNotify('success', isAr ? 'تم إرفاق الملف بنجاح' : 'Attachment uploaded');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'File upload failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل رفع المرفق', en: 'File upload failed' }));
     } finally {
       setUploadingFile(false);
       e.target.value = '';
@@ -339,82 +343,31 @@ export function StockReceivingView({
 
     setSaving(true);
     try {
-      let receiptId = editingReceipt?.id;
-      let receiptNum = editingReceipt?.receipt_number;
-
-      if (editingReceipt) {
-        const { error } = await supabase
-          .from('stock_receipts')
-          .update({
-            receipt_date: receiptDate,
-            supplier_id: supplierId,
-            warehouse_id: warehouseId,
-            reference_number: referenceNumber.trim(),
-            notes: notes.trim(),
-            attachments,
-            status: targetStatus,
-            rejection_reason: '',
-          })
-          .eq('id', editingReceipt.id);
-        if (error) throw error;
-
-        const { error: delErr } = await supabase
-          .from('stock_receipt_items')
-          .delete()
-          .eq('receipt_id', editingReceipt.id);
-        if (delErr) throw delErr;
-      } else {
-        const { data: genNum, error: numErr } = await supabase.rpc('generate_receipt_number');
-        if (numErr) throw numErr;
-        receiptNum = String(genNum);
-
-        const { data: inserted, error: insErr } = await supabase
-          .from('stock_receipts')
-          .insert({
-            receipt_number: receiptNum,
-            receipt_date: receiptDate,
-            supplier_id: supplierId,
-            warehouse_id: warehouseId,
-            reference_number: referenceNumber.trim(),
-            received_by: userProfile.id,
-            created_by: userProfile.id,
-            notes: notes.trim(),
-            attachments,
-            status: targetStatus,
-          })
-          .select()
-          .single();
-        if (insErr) throw insErr;
-        receiptId = inserted.id;
-      }
-
-      const linePayloads = validLines.map((l) => ({
-        receipt_id: receiptId,
-        item_id: l.item_id,
-        quantity: Number(l.quantity),
-        unit: l.unit,
-        conversion_factor: Number(l.conversion_factor || 1),
-        batch_number: l.batch_number.trim(),
-        expiry_date: l.expiry_date || null,
-        serial_number: l.serial_number.trim(),
-        storage_location_id: l.storage_location_id || null,
-        accepted_quantity: Number(l.accepted_quantity),
-        rejected_quantity: Number(l.rejected_quantity),
-        rejection_reason: l.rejection_reason.trim(),
-      }));
-
-      const { error: itemsErr } = await supabase.from('stock_receipt_items').insert(linePayloads);
-      if (itemsErr) throw itemsErr;
-
-      await recordAuditLog(supabase, userProfile, {
-        action: editingReceipt ? 'UPDATE_RECEIPT' : 'CREATE_RECEIPT',
-        documentType: 'stock_receipt',
-        documentId: receiptId,
-        documentNumber: receiptNum,
-        newValues: { status: targetStatus, lines: linePayloads.length },
-        details: `Saved stock receipt ${receiptNum} as ${targetStatus}`,
+      const res = await saveStockReceipt(userProfile, {
+        receiptId: editingReceipt?.id || null,
+        receipt_date: receiptDate,
+        supplier_id: supplierId || null,
+        warehouse_id: warehouseId,
+        reference_number: referenceNumber.trim(),
+        notes: notes.trim(),
+        attachments,
+        targetStatus,
+        lines: validLines.map((l) => ({
+          item_id: l.item_id,
+          quantity: Number(l.quantity),
+          unit: l.unit,
+          conversion_factor: Number(l.conversion_factor || 1),
+          batch_number: l.batch_number.trim(),
+          expiry_date: l.expiry_date || null,
+          serial_number: l.serial_number.trim(),
+          storage_location_id: l.storage_location_id || null,
+          accepted_quantity: Number(l.accepted_quantity),
+          rejected_quantity: Number(l.rejected_quantity),
+          rejection_reason: l.rejection_reason.trim(),
+        })),
       });
 
+      const receiptNum = res.receipt_number;
       onNotify(
         'success',
         targetStatus === 'pending_approval'
@@ -425,7 +378,7 @@ export function StockReceivingView({
       setFormOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Save receipt failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل حفظ مستند الوارد', en: 'Save receipt failed' }));
     } finally {
       setSaving(false);
     }
@@ -437,29 +390,11 @@ export function StockReceivingView({
     setActionBusy(true);
     try {
       if (mode === 'submit') {
-        const { error } = await supabase
-          .from('stock_receipts')
-          .update({ status: 'pending_approval' })
-          .eq('id', r.id);
-        if (error) throw error;
-        await recordAuditLog(supabase, userProfile, {
-          action: 'SUBMIT_RECEIPT',
-          documentType: 'stock_receipt',
-          documentId: r.id,
-          documentNumber: r.receipt_number,
-          oldValues: { status: r.status },
-          newValues: { status: 'pending_approval' },
-          details: `Submitted receipt ${r.receipt_number} for approval`,
-        });
+        await submitStockReceiptForApproval(userProfile, r);
         onNotify('success', isAr ? 'تم إرسال المستند للاعتماد' : 'Submitted for approval');
       } else if (mode === 'approve' || mode === 'reject') {
         const decision = mode === 'approve' ? 'approved' : 'rejected';
-        const { error } = await supabase.rpc('approve_stock_receipt', {
-          p_receipt_id: r.id,
-          p_decision: decision,
-          p_reason: reason.trim(),
-        });
-        if (error) throw error;
+        await approveStockReceipt(userProfile, r.id, decision, reason.trim());
         onNotify(
           'success',
           decision === 'approved'
@@ -473,8 +408,7 @@ export function StockReceivingView({
           setActionBusy(false);
           return;
         }
-        const { error } = await supabase.rpc('post_stock_receipt', { p_receipt_id: r.id });
-        if (error) throw error;
+        await postStockReceipt(userProfile, r.id);
         onNotify(
           'success',
           isAr
@@ -482,11 +416,7 @@ export function StockReceivingView({
             : `Receipt ${r.receipt_number} posted to inventory`
         );
       } else if (mode === 'reverse') {
-        const { error } = await supabase.rpc('reverse_stock_receipt', {
-          p_receipt_id: r.id,
-          p_reason: reason.trim(),
-        });
-        if (error) throw error;
+        await reverseStockReceipt(userProfile, r.id, reason.trim());
         onNotify(
           'success',
           isAr
@@ -498,7 +428,7 @@ export function StockReceivingView({
       setDetailReceipt(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Operation failed');
+      onNotify('error', formatFirebaseError(err, lang, { ar: 'فشل تنفيذ العملية', en: 'Operation failed' }));
     } finally {
       setActionBusy(false);
     }
@@ -885,7 +815,7 @@ export function StockReceivingView({
                       <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-700">
-                            {isAr ? 'المرفقات والفواتير (Supabase Storage)' : 'Attachments & Invoices'}
+                            {isAr ? 'المرفقات والفواتير' : 'Attachments & Invoices'}
                           </span>
                           <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
                             <Upload className="w-4 h-4 text-[#0F3D5E]" />
@@ -1471,7 +1401,6 @@ export function StockReceivingView({
         <DocumentDetailModal
           open={Boolean(detailReceipt)}
           lang={lang}
-          supabase={supabase}
           title={isAr ? 'إذن استلام وارد مخزني' : 'Stock Receiving Voucher'}
           documentNumber={detailReceipt.receipt_number}
           statusDomain="receipt"
@@ -1755,7 +1684,6 @@ export function StockReceivingView({
 
       {printReceipt && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}
@@ -1766,7 +1694,6 @@ export function StockReceivingView({
 
       {printReversalMovement && (
         <UnifiedOfficialDocumentModal
-          supabase={supabase}
           userProfile={userProfile}
           hospitalLogoDataUrl={hospitalLogoDataUrl}
           onNotify={onNotify}
