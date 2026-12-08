@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, Layers, MapPin, Plus, Printer, X } from 'lucide-react';
+import { ArrowLeftRight, Layers, MapPin, Plus, Printer, Warehouse as WarehouseIcon, X } from 'lucide-react';
 import {
   MAIN_CATEGORIES,
   type InventoryBalance,
@@ -28,6 +28,7 @@ import type { NavigationIntent } from '../lib/erpUiLogic';
 import { UnifiedOfficialDocumentModal } from './print/InventoryDocumentTemplates';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface InventoryViewProps {
   lang: Language;
@@ -512,15 +513,29 @@ export function InventoryView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={WarehouseIcon}
+        title={isAr ? 'المخازن والأرصدة والتشغيلات' : 'Warehouses, Balances & Lots'}
+        subtitle={
+          isAr
+            ? 'مراقبة الأرصدة المتاحة والمحجوزة وتواريخ الصلاحية FEFO ومواقع التخزين وسجل الحركات'
+            : 'Monitor warehouse balances, FEFO expiry windows, storage racks, and movement ledgers'
+        }
+        stats={[
+          { label: isAr ? 'المخازن' : 'Warehouses', value: warehouses.length.toLocaleString() },
+          { label: isAr ? 'مواقع التخزين' : 'Locations', value: storageLocations.length.toLocaleString(), tone: 'blue' },
+          { label: isAr ? 'الحركات' : 'Movements', value: movements.length.toLocaleString(), tone: 'teal' },
+        ]}
+      />
       {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
+      <div className="mcc-card p-3 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#F4F7FB] rounded-lg border border-[#DCE4EE]">
           <button
             type="button"
             onClick={() => setActiveTab('balances')}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'balances'
-                ? 'bg-white text-[#0F3D5E] shadow-sm'
+                ? 'bg-[#0B243B] text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -532,7 +547,7 @@ export function InventoryView({
             onClick={() => setActiveTab('locations')}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'locations'
-                ? 'bg-white text-[#0F3D5E] shadow-sm'
+                ? 'bg-[#0B243B] text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -544,7 +559,7 @@ export function InventoryView({
             onClick={() => setActiveTab('movements')}
             className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'movements'
-                ? 'bg-white text-[#0F3D5E] shadow-sm'
+                ? 'bg-[#0B243B] text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -556,7 +571,7 @@ export function InventoryView({
         <select
           value={selectedWarehouseId}
           onChange={(e) => setSelectedWarehouseId(e.target.value)}
-          className="px-3 py-2 min-h-[40px] text-xs font-semibold rounded-lg border border-slate-200 bg-white"
+          className="px-3 py-2 min-h-[40px] text-xs font-semibold rounded-lg border border-[#DCE4EE] bg-[#F4F7FB] text-slate-800"
           aria-label={isAr ? 'المخزن' : 'Warehouse'}
         >
           {warehouses.map((w) => (

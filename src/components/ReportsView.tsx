@@ -1323,10 +1323,10 @@ export function ReportsView({
   return (
     <div className="space-y-4">
       {/* Top Report Suite Header & Group Selector */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4 no-print">
+      <div className="mcc-card p-4 space-y-4 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#0F3D5E] flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#0B243B] text-[#38BDF8] flex items-center justify-center shrink-0">
               <BarChart3 className="w-5 h-5" />
             </div>
             <div>
@@ -1346,7 +1346,7 @@ export function ReportsView({
               <button
                 type="button"
                 onClick={() => setPrintReportModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-[#0F3D5E] text-white text-xs font-semibold hover:bg-[#0B2D46]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-lg bg-[#0B243B] text-white text-xs font-semibold hover:bg-[#0F3D5E] transition-colors"
               >
                 <Printer className="w-4 h-4" />
                 <span>{isAr ? 'طباعة التقرير' : 'Print Report'}</span>

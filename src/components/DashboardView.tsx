@@ -1,21 +1,20 @@
 import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
+  AlertCircle,
   AlertTriangle,
-  ArrowDownToLine,
-  ArrowUpRight,
-  BarChart3,
+  ArrowLeft,
+  ArrowRight,
   Building,
-  ClipboardList,
-  Clock,
+  CheckCircle2,
   FileCheck2,
-  Layers,
-  Package,
-  RefreshCw,
-  Stethoscope,
+  Info,
+  PackageCheck,
   TrendingUp,
 } from 'lucide-react';
 import type {
   Asset,
+  AuditLog,
   Department,
   InventoryBalance,
   InventoryBatch,
@@ -32,22 +31,32 @@ import type {
 } from '../types/erp';
 import { classifyMaintenanceDue, computeDashboardMetrics } from '../lib/inventoryRules';
 import {
+  buildConsumptionTrendSeries,
   buildDepartmentConsumption,
   buildMovementTimeSeries,
+  buildRecentActivityFeed,
   buildUnifiedNotifications,
+  buildWarehouseDistribution,
+  computeStockHealthBreakdown,
+  detectDelayedIssueRequests,
   type NavigationIntent,
 } from '../lib/erpUiLogic';
+import type { Language } from '../lib/i18n';
+import { DashboardSkeleton } from './dashboard/DashboardSkeleton';
+import { DashboardCommandHero } from './dashboard/DashboardCommandHero';
+import { DashboardKpiGrid } from './dashboard/DashboardKpiGrid';
 import {
-  CATEGORY_LABELS,
-  MOVEMENT_TYPE_LABELS,
-  ROLE_LABELS,
-  UI_TEXT,
-  type Language,
-} from '../lib/i18n';
-import { StatusBadge } from './ui/StatusBadge';
+  ConsumptionTrendChart,
+  InventoryHealthCard,
+  InwardOutwardChart,
+  WarehouseDistributionCard,
+} from './dashboard/DashboardCharts';
+import { DashboardQuickActions } from './dashboard/DashboardQuickActions';
+import { DashboardRecentActivity } from './dashboard/DashboardRecentActivity';
 
 interface DashboardViewProps {
   lang: Language;
+  loading?: boolean;
   items: Item[];
   balances: InventoryBalance[];
   batches: InventoryBatch[];
@@ -57,6 +66,8 @@ interface DashboardViewProps {
   inventoryCounts: InventoryCount[];
   stockAdjustments: StockAdjustment[];
   assets: Asset[];
+  auditLogs?: AuditLog[];
+  userProfiles?: UserProfile[];
   userProfile?: UserProfile;
   warehouses?: Warehouse[];
   departments?: Department[];
@@ -67,8 +78,21 @@ interface DashboardViewProps {
   onNavigateWithIntent?: (intent: Omit<NavigationIntent, 'nonce'>) => void;
 }
 
+function formatRelativeAge(ts: string, isAr: boolean): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts.slice(0, 10);
+  const diffMin = Math.max(1, Math.round((Date.now() - d.getTime()) / 60000));
+  if (diffMin < 60) return isAr ? `منذ ${diffMin} د` : `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return isAr ? `منذ ${diffHr} س` : `${diffHr}h ago`;
+  const diffDay = Math.round(diffHr / 24);
+  return isAr ? `منذ ${diffDay} ي` : `${diffDay}d ago`;
+}
+
 export function DashboardView({
   lang,
+  loading = false,
   items,
   balances,
   batches,
@@ -78,6 +102,8 @@ export function DashboardView({
   inventoryCounts,
   stockAdjustments,
   assets,
+  auditLogs = [],
+  userProfiles = [],
   userProfile,
   warehouses = [],
   departments = [],
@@ -88,8 +114,7 @@ export function DashboardView({
   onNavigateWithIntent,
 }: DashboardViewProps) {
   const isAr = lang === 'ar';
-  const t = UI_TEXT[lang];
-  const [periodDays, setPeriodDays] = useState<7 | 30 | 90>(30);
+  const [periodDays, setPeriodDays] = useState<7 | 30 | 90>(7);
   const [refreshing, setRefreshing] = useState(false);
 
   const navigateIntent = (intent: Omit<NavigationIntent, 'nonce'>) => {
@@ -108,14 +133,31 @@ export function DashboardView({
         batches,
         receipts,
         movements,
+        warehouses,
+        stockIssues,
         periodDays,
       }),
-    [items, balances, batches, receipts, movements, periodDays]
+    [items, balances, batches, receipts, movements, warehouses, stockIssues, periodDays]
+  );
+
+  const stockHealth = useMemo(
+    () => computeStockHealthBreakdown(items, balances),
+    [items, balances]
   );
 
   const movementSeries = useMemo(
     () => buildMovementTimeSeries(movements, periodDays),
     [movements, periodDays]
+  );
+
+  const consumptionTrend = useMemo(
+    () => buildConsumptionTrendSeries(movements, periodDays),
+    [movements, periodDays]
+  );
+
+  const warehouseDistribution = useMemo(
+    () => buildWarehouseDistribution(warehouses, balances, items),
+    [warehouses, balances, items]
   );
 
   const departmentConsumption = useMemo(
@@ -138,6 +180,24 @@ export function DashboardView({
     [items, balances, batches, receipts, issueRequests, inventoryCounts, stockAdjustments, assets]
   );
 
+  const delayedIssueRequests = useMemo(
+    () => detectDelayedIssueRequests(issueRequests, new Date(), 3),
+    [issueRequests]
+  );
+
+  const recentActivities = useMemo(
+    () =>
+      buildRecentActivityFeed({
+        auditLogs,
+        movements,
+        userProfiles,
+        warehouses,
+        items,
+        limitCount: 48,
+      }),
+    [auditLogs, movements, userProfiles, warehouses, items]
+  );
+
   const pendingReceipts = useMemo(
     () => receipts.filter((r) => r.status === 'pending_approval'),
     [receipts]
@@ -146,7 +206,7 @@ export function DashboardView({
     () => receipts.filter((r) => r.status === 'approved'),
     [receipts]
   );
-  const approvedRequestsToIssue = useMemo(
+  const openIssueRequests = useMemo(
     () =>
       issueRequests.filter(
         (r) => r.status === 'open' || r.status === 'approved' || r.status === 'partially_issued'
@@ -166,35 +226,44 @@ export function DashboardView({
     [assets]
   );
 
-  const recentMovements = useMemo(() => movements.slice(0, 8), [movements]);
-
-  const maxCategoryQty = useMemo(
-    () => Math.max(1, ...metrics.categorySummary.map((c) => c.totalQuantity)),
-    [metrics.categorySummary]
-  );
-
-  const maxSeriesVal = useMemo(
-    () => Math.max(1, ...movementSeries.flatMap((b) => [b.inward, b.outward])),
-    [movementSeries]
-  );
+  const totalPendingApprovals =
+    pendingReceipts.length + pendingCounts.length + pendingAdjustments.length;
 
   const maxDeptQty = useMemo(
     () => Math.max(1, ...departmentConsumption.map((d) => d.totalUnitsIssued)),
     [departmentConsumption]
   );
 
-  const totalPendingAll =
-    pendingReceipts.length +
-    pendingCounts.length +
-    pendingAdjustments.length;
+  const smartAlertRows = useMemo(() => {
+    const delayedMapped = delayedIssueRequests.map(({ request, daysOpen }) => ({
+      id: `delayed_req:${request.id}`,
+      severity: daysOpen >= 7 ? ('critical' as const) : ('warning' as const),
+      titleAr: `طلب صرف متأخر: ${request.request_number}`,
+      titleEn: `Overdue request: ${request.request_number}`,
+      timestamp: request.request_date || request.created_at || '',
+      intent: {
+        section: 'issue_requests' as const,
+        entityType: 'issue_request' as const,
+        entityId: request.id,
+      },
+    }));
 
-  const criticalAlerts = useMemo(
-    () =>
-      unifiedAlerts
-        .filter((a) => a.category !== 'pending_actions')
-        .slice(0, 6),
-    [unifiedAlerts]
-  );
+    const unifiedMapped = unifiedAlerts.map((al) => ({
+      id: al.id,
+      severity: al.severity,
+      titleAr: al.titleAr,
+      titleEn: al.titleEn,
+      timestamp: al.timestamp,
+      intent: al.intent,
+    }));
+
+    return [...delayedMapped, ...unifiedMapped]
+      .sort((a, b) => {
+        const rank = { critical: 0, warning: 1, info: 2 };
+        return rank[a.severity] - rank[b.severity];
+      })
+      .slice(0, 4);
+  }, [delayedIssueRequests, unifiedAlerts]);
 
   const centralWarehouse = warehouses.find((w) => w.is_central) || warehouses[0];
   const displayName = userProfile
@@ -215,11 +284,11 @@ export function DashboardView({
     if (role === 'approver') {
       return {
         title: isAr
-          ? `بانتظار اعتمادك: ${totalPendingAll} مستند`
-          : `Awaiting Your Approval: ${totalPendingAll} Documents`,
+          ? `بانتظار اعتمادك: ${totalPendingApprovals} مستند`
+          : `Awaiting Your Approval: ${totalPendingApprovals} Documents`,
         subtitle: isAr
           ? 'مراجعة أذون الوارد ومحاضر الجرد والتسويات المخزنية.'
-          : 'Review submitted receipts, inventory counts, and adjustments.',
+          : 'Review submitted receipts, inventory counts, and stock adjustments.',
         actionLabel: isAr ? 'فتح مركز التنبيهات' : 'Open Action Queue',
         target: 'notifications' as NavSectionId,
       };
@@ -227,52 +296,27 @@ export function DashboardView({
     if (role === 'storekeeper') {
       return {
         title: isAr
-          ? `جاهز للتنفيذ المخزني: ${approvedReceiptsToPost.length} استلام · ${approvedRequestsToIssue.length} طلب صرف مفتوح`
-          : `Ready for Execution: ${approvedReceiptsToPost.length} Receipts · ${approvedRequestsToIssue.length} Open Requests`,
+          ? `جاهز للتنفيذ المخزني: ${approvedReceiptsToPost.length} استلام معتمد`
+          : `Ready for Execution: ${approvedReceiptsToPost.length} Approved Receipts`,
         subtitle: isAr
-          ? 'ترحيل أذون الوارد المعتمدة وصرف طلبات الأقسام مباشرة وفق FEFO.'
-          : 'Post approved stock receipts and issue department requests directly via FEFO.',
+          ? 'ترحيل أذون الوارد المعتمدة وصرف طلبات الأقسام وفق FEFO.'
+          : 'Post approved receipts and fulfill ward requests via FEFO.',
         actionLabel: isAr ? 'الانتقال للصرف' : 'Go to Issuing',
         target: 'direct_issue' as NavSectionId,
       };
     }
-    if (role === 'department_user') {
-      const myRequests = issueRequests.filter(
-        (r) => !userProfile?.department_id || r.department_id === userProfile.department_id
-      );
-      return {
-        title: isAr
-          ? `متابعة طلبات القسم (${myRequests.length} طلب مسجل)`
-          : `Department Requisitions (${myRequests.length} Requests)`,
-        subtitle: isAr
-          ? 'يمكنك إنشاء طلب صرف مباشر أو متابعة حالة التنفيذ والصرف للمستلزمات.'
-          : 'Create new issue requests or track direct fulfillment progress.',
-        actionLabel: isAr ? 'فتح طلبات الصرف' : 'Open Issue Requests',
-        target: 'issue_requests' as NavSectionId,
-      };
-    }
     return {
-      title: isAr
-        ? `ملخص المتابعة اليومي: ${totalPendingAll} اعتماد معلق · ${criticalAlerts.length} تنبيه مخزون/صلاحية`
-        : `Daily Operations Pulse: ${totalPendingAll} Pending Approvals · ${criticalAlerts.length} Stock/Expiry Alerts`,
+      title: isAr ? 'مركز القيادة الطبية' : 'Medical Command Center',
       subtitle: isAr
-        ? 'متابعة حية للأرصدة والحركات والالتزام بتتبع التشغيلات وصيانة الأجهزة الطبية.'
-        : 'Real-time overview of balances, movements, FEFO compliance, and biomedical maintenance.',
-      actionLabel: isAr ? 'عرض التقارير الرسمية' : 'Open Official Reports',
+        ? 'ذكاء مخزني لحظي لرعاية صحية أفضل'
+        : 'Real-time inventory intelligence for better healthcare',
+      actionLabel: isAr ? 'التقارير الرسمية' : 'Official Reports',
       target: 'reports' as NavSectionId,
     };
-  }, [
-    userProfile,
-    isAr,
-    totalPendingAll,
-    approvedReceiptsToPost.length,
-    approvedRequestsToIssue.length,
-    issueRequests,
-    criticalAlerts.length,
-  ]);
+  }, [userProfile?.role, isAr, totalPendingApprovals, approvedReceiptsToPost.length]);
 
   const handleManualRefresh = async () => {
-    if (!onRefresh) return;
+    if (!onRefresh || refreshing) return;
     setRefreshing(true);
     try {
       await onRefresh();
@@ -281,330 +325,375 @@ export function DashboardView({
     }
   };
 
+  if (loading && items.length === 0 && movements.length === 0) {
+    return (
+      <DashboardSkeleton
+        label={isAr ? 'جاري تحميل لوحة التحكم...' : 'Loading hospital inventory dashboard...'}
+      />
+    );
+  }
+
+  const ViewArrow = isAr ? ArrowLeft : ArrowRight;
+
   return (
-    <div className="space-y-6">
-      {/* Operational Welcome Header */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            {userProfile && (
-              <>
-                <span className="font-semibold text-[#1E56A0]">
-                  {ROLE_LABELS[userProfile.role][lang]}
-                </span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            {centralWarehouse && (
-              <>
-                <span>{isAr ? centralWarehouse.name_ar : centralWarehouse.name_en}</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            <span>{todayFormatted}</span>
-          </div>
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
-            {displayName
-              ? isAr
-                ? `مرحبًا، ${displayName}`
-                : `Welcome, ${displayName}`
-              : isAr
-              ? 'نظرة عامة على المخزن المركزي والعمليات'
-              : 'Central Warehouse & Operations Overview'}
-          </h2>
-          {lastRefreshedAt && (
-            <p className="text-xs text-slate-500 font-mono-tabular">
-              {t.lastRefresh}: {lastRefreshedAt.slice(0, 19).replace('T', ' ')}
-            </p>
-          )}
+    <div className="space-y-3.5">
+      {/* ROW 1: Medical Command Banner + 5 Compact KPI Tiles Matching Reference */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22 }}
+        className="grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch"
+      >
+        <div className="xl:col-span-5">
+          <DashboardCommandHero
+            lang={lang}
+            userProfile={userProfile}
+            centralWarehouse={centralWarehouse}
+            displayName={displayName}
+            todayFormatted={todayFormatted}
+            lastRefreshedAt={lastRefreshedAt}
+            periodDays={periodDays}
+            refreshing={refreshing}
+            onPeriodChange={setPeriodDays}
+            onRefresh={onRefresh ? handleManualRefresh : undefined}
+            metrics={metrics}
+            health={stockHealth}
+            assetsCount={assets.length}
+            maintenanceDueCount={maintenanceDue.length}
+            roleFocus={roleFocus}
+            onNavigate={onNavigate}
+            onNavigateIntent={navigateIntent}
+          />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {onRefresh && (
+        <div className="xl:col-span-7">
+          <DashboardKpiGrid
+            lang={lang}
+            metrics={metrics}
+            openIssueRequestsCount={openIssueRequests.length}
+            delayedIssueRequestsCount={delayedIssueRequests.length}
+            periodDays={periodDays}
+            onNavigateIntent={navigateIntent}
+          />
+        </div>
+      </motion.div>
+
+      {/* ROW 2: Inventory Health + Inventory Movement + Warehouse Distribution + Smart Alerts */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, delay: 0.04 }}
+        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[1.06fr_1.48fr_1.1fr_1.16fr] gap-3.5 items-stretch"
+      >
+        <InventoryHealthCard
+          lang={lang}
+          health={stockHealth}
+          onNavigateIntent={navigateIntent}
+        />
+
+        <InwardOutwardChart lang={lang} series={movementSeries} periodDays={periodDays} />
+
+        <WarehouseDistributionCard
+          lang={lang}
+          warehouses={warehouseDistribution}
+          onNavigateIntent={navigateIntent}
+        />
+
+        {/* Smart Alerts Card Matching Reference Row 2 Col 4 */}
+        <section className="mcc-glass-card p-4 flex flex-col justify-between gap-3 h-full">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white">
+              {isAr ? 'التنبيهات الذكية' : 'Smart Alerts'}
+            </h3>
             <button
               type="button"
-              onClick={handleManualRefresh}
-              disabled={refreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+              onClick={() => onNavigate('notifications')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#38BDF8] hover:text-[#22D3EE] transition-colors whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>{t.refresh}</span>
+              <span>{isAr ? 'عرض الكل' : 'View All'}</span>
+              <ViewArrow className="w-3.5 h-3.5" />
             </button>
+          </div>
+
+          {smartAlertRows.length === 0 ? (
+            <div className="flex-1 rounded-xl border border-dashed border-white/10 bg-white/[0.02] flex flex-col items-center justify-center text-center p-4">
+              <CheckCircle2 className="w-5 h-5 text-[#2DD4BF] mb-1.5" />
+              <p className="text-xs font-semibold text-slate-300">
+                {isAr ? 'لا توجد تنبيهات نشطة حاليًا' : 'All stock indicators nominal'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2 flex-1 flex flex-col justify-center">
+              {smartAlertRows.map((al) => {
+                const isCritical = al.severity === 'critical';
+                const isWarning = al.severity === 'warning';
+                const badgeClass = isCritical
+                  ? 'bg-red-500/20 text-red-400 border-red-400/30'
+                  : isWarning
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-400/30'
+                  : 'bg-sky-500/20 text-sky-300 border-sky-400/30';
+                const Icon = isCritical ? AlertCircle : isWarning ? AlertTriangle : Info;
+
+                return (
+                  <button
+                    key={al.id}
+                    type="button"
+                    onClick={() => navigateIntent(al.intent)}
+                    className="w-full py-1.5 px-2 -mx-2 rounded-lg hover:bg-white/[0.05] text-start flex items-center justify-between gap-2.5 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 ${badgeClass}`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-xs font-medium text-slate-200 line-clamp-2 leading-snug">
+                        {isAr ? al.titleAr : al.titleEn}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono-tabular text-slate-400 whitespace-nowrap shrink-0">
+                      {formatRelativeAge(al.timestamp, isAr)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
+        </section>
+      </motion.div>
 
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
-            {([7, 30, 90] as const).map((days) => (
-              <button
-                key={days}
-                type="button"
-                onClick={() => setPeriodDays(days)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  periodDays === days
-                    ? 'bg-white text-[#0F3D5E] shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {isAr ? `آخر ${days} يوم` : `Last ${days}d`}
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
+      {/* ROW 3: Recent Activity + Quick Actions + Healthy Inventory Card Matching Reference */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, delay: 0.08 }}
+        className="grid grid-cols-1 lg:grid-cols-[1.32fr_1.72fr_0.96fr] gap-3.5 items-stretch"
+      >
+        <DashboardRecentActivity
+          lang={lang}
+          activities={recentActivities}
+          onNavigateIntent={navigateIntent}
+        />
 
-      {/* Role-Contextual Action Strip */}
-      <section className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-bold text-[#0F3D5E]">{roleFocus.title}</p>
-          <p className="text-xs text-slate-600 mt-0.5">{roleFocus.subtitle}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate(roleFocus.target)}
-          className="px-4 py-2 min-h-[40px] rounded-lg bg-[#0F3D5E] text-white text-xs font-semibold hover:bg-[#0B2D46] transition-colors whitespace-nowrap shrink-0"
-        >
-          {roleFocus.actionLabel}
-        </button>
-      </section>
+        <DashboardQuickActions
+          lang={lang}
+          role={userProfile?.role}
+          onNavigateIntent={navigateIntent}
+        />
 
-      {/* Primary KPI Grid (Clickable Cards) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'items' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 text-start transition-colors"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              {isAr ? 'إجمالي الأصناف النشطة' : 'Active Items'}
-            </span>
-            <Package className="w-4 h-4 text-[#0F3D5E]" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 mt-2 font-mono-tabular">
-            {metrics.activeItems}{' '}
-            <span className="text-sm font-normal text-slate-400">/ {metrics.totalItems}</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {isAr ? 'الأصناف المسجلة بالدليل' : 'Registered in catalog'}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'inventory', subTab: 'balances' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 text-start transition-colors"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              {isAr ? 'المتاح / المحجوز لطلبات' : 'Available / Reserved'}
-            </span>
-            <Layers className="w-4 h-4 text-[#0D9488]" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 mt-2 font-mono-tabular">
-            {metrics.totalAvailableQuantity.toLocaleString()}{' '}
-            <span className="text-sm font-normal text-amber-700">
-              / {metrics.totalReservedQuantity.toLocaleString()}
-            </span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {isAr ? 'وحدات متاحة ومخصصة' : 'Unreserved / reserved units'}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'items', filterStatus: 'low_stock' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 text-start transition-colors"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              {isAr ? 'تحت الحد الأدنى / إعادة الطلب' : 'Below Min / Reorder'}
-            </span>
-            <AlertTriangle
-              className={`w-4 h-4 ${
-                metrics.belowMinimumCount > 0 ? 'text-red-600' : 'text-amber-600'
-              }`}
-            />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 mt-2 font-mono-tabular">
-            {metrics.belowMinimumCount}{' '}
-            <span className="text-sm font-normal text-slate-400">/ {metrics.nearReorderCount}</span>
-          </p>
-          <p className="text-xs text-[#1E56A0] font-semibold mt-1">
-            {isAr ? 'عرض الأصناف المنخفضة' : 'View low-stock items'}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'inventory', subTab: 'balances' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 text-start transition-colors"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">
-              {isAr ? 'تشغيلات قريبة الانتهاء / منتهية' : 'Expiring Soon / Expired'}
-            </span>
-            <Clock className="w-4 h-4 text-amber-600" />
-          </div>
-          <p className="text-2xl font-bold text-slate-900 mt-2 font-mono-tabular">
-            {metrics.expiringSoonBatchesCount}{' '}
-            <span className="text-sm font-normal text-red-600">/ {metrics.expiredBatchesCount}</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {isAr ? 'خلال 90 يومًا / منتهية' : 'Within 90 days / Expired'}
-          </p>
-        </button>
-      </div>
-
-      {/* Operational Velocity Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'receiving' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 flex items-center justify-between gap-3 text-start transition-colors"
-        >
-          <div>
-            <p className="text-xs font-medium text-slate-500">
-              {isAr ? `الوارد (${periodDays}ي)` : `Received (${periodDays}d)`}
-            </p>
-            <p className="text-xl font-bold text-slate-900 mt-1 font-mono-tabular">
-              {metrics.receivedInPeriodQuantity.toLocaleString()}
-            </p>
-          </div>
-          <div className="w-9 h-9 rounded-lg bg-teal-50 text-[#0D9488] flex items-center justify-center shrink-0">
-            <ArrowDownToLine className="w-4 h-4" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'direct_issue' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 flex items-center justify-between gap-3 text-start transition-colors"
-        >
-          <div>
-            <p className="text-xs font-medium text-slate-500">
-              {isAr ? `المنصرف (${periodDays}ي)` : `Issued (${periodDays}d)`}
-            </p>
-            <p className="text-xl font-bold text-slate-900 mt-1 font-mono-tabular">
-              {metrics.issuedInPeriodQuantity.toLocaleString()}
-            </p>
-          </div>
-          <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] text-[#0F3D5E] flex items-center justify-center shrink-0">
-            <ArrowUpRight className="w-4 h-4" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigateIntent({ section: 'issue_requests', filterStatus: 'open' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 flex items-center justify-between gap-3 text-start transition-colors"
-        >
-          <div>
-            <p className="text-xs font-medium text-slate-500">
-              {isAr ? 'طلبات صرف مفتوحة للصرف' : 'Open Issue Requests'}
-            </p>
-            <p className="text-xl font-bold text-slate-900 mt-1 font-mono-tabular">
-              {approvedRequestsToIssue.length}
-            </p>
-          </div>
-          <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] text-[#0F3D5E] flex items-center justify-center shrink-0">
-            <ClipboardList className="w-4 h-4" />
-          </div>
-        </button>
-
+        {/* Clinical Care Card: "Healthy Inventory... Healthier Community" */}
         <button
           type="button"
           onClick={() => navigateIntent({ section: 'equipment' })}
-          className="bg-white border border-slate-200 hover:border-[#1E56A0] rounded-xl p-4 flex items-center justify-between gap-3 text-start transition-colors"
+          className="group relative overflow-hidden rounded-[0.875rem] border border-[#38BDF8]/25 bg-gradient-to-br from-[#0A2B48] via-[#0B3356] to-[#081F36] hover:border-[#22D3EE]/55 p-4 text-start flex flex-col justify-between min-h-[148px] transition-all"
         >
-          <div>
-            <p className="text-xs font-medium text-slate-500">
-              {isAr ? 'الأجهزة / مستحقة للصيانة' : 'Assets / Maint. Due'}
-            </p>
-            <p className="text-xl font-bold text-slate-900 mt-1 font-mono-tabular">
-              {assets.length}{' '}
-              <span
-                className={`text-sm font-normal ${
-                  maintenanceDue.length > 0 ? 'text-red-600' : 'text-slate-400'
-                }`}
-              >
-                / {maintenanceDue.length}
+          {/* Decorative Stethoscope & EKG Heart SVG Artwork */}
+          <div
+            dir="ltr"
+            className="pointer-events-none absolute inset-0 opacity-75"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 280 150" className="w-full h-full">
+              <defs>
+                <radialGradient id="clinicalCardGlow" cx="78%" cy="72%" r="55%">
+                  <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#081F36" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <rect width="280" height="150" fill="url(#clinicalCardGlow)" />
+              {/* Stylized stethoscope silhouette on right */}
+              <path
+                d="M 195 25 C 185 65, 205 102, 238 92 C 266 84, 268 44, 245 28"
+                fill="none"
+                stroke="#7DD3FC"
+                strokeOpacity="0.32"
+                strokeWidth="5"
+                strokeLinecap="round"
+              />
+              <circle
+                cx="210"
+                cy="108"
+                r="16"
+                fill="#0D3456"
+                stroke="#38BDF8"
+                strokeOpacity="0.45"
+                strokeWidth="3"
+              />
+              <circle cx="210" cy="108" r="6" fill="#22D3EE" fillOpacity="0.55" />
+            </svg>
+          </div>
+
+          {/* Top Left Glowing Cyan Heart + EKG Trace */}
+          <div dir="ltr" className="relative z-10 flex items-center justify-between gap-2 w-full">
+            <svg viewBox="0 0 54 36" className="w-11 h-8 shrink-0" aria-hidden="true">
+              <path
+                d="M 18 8 C 12 2, 4 7, 5 15 C 6 22, 18 30, 18 30 C 18 30, 30 22, 31 15 C 32 7, 24 2, 18 8 Z"
+                fill="none"
+                stroke="#22D3EE"
+                strokeWidth="1.8"
+              />
+              <path
+                d="M 0 17 L 12 17 L 15 11 L 19 23 L 23 9 L 26 17 L 50 17"
+                fill="none"
+                stroke="#38BDF8"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+
+            {assets.length > 0 && (
+              <span className="text-[10px] font-mono-tabular font-semibold text-[#7DD3FC] bg-white/[0.06] border border-white/10 rounded-full px-2 py-0.5">
+                {assets.length} {isAr ? 'جهاز' : 'assets'}
+                {maintenanceDue.length > 0 ? ` · ${maintenanceDue.length}` : ''}
+              </span>
+            )}
+          </div>
+
+          <div className="relative z-10 mt-auto pt-3">
+            <p className="text-sm sm:text-[15px] font-bold text-white leading-snug">
+              {isAr ? 'مخزون صحي...' : 'Healthy Inventory...'}
+              <br />
+              <span className="text-[#7DD3FC]">
+                {isAr ? 'لمجتمع أكثر صحة' : 'Healthier Community'}
               </span>
             </p>
-          </div>
-          <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#0F3D5E] flex items-center justify-center shrink-0">
-            <Stethoscope className="w-4 h-4" />
           </div>
         </button>
-      </div>
+      </motion.div>
 
-      {/* Analytics Row: Inward vs Outward Movement Chart + Department Consumption */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <section className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* BELOW THE FOLD: Approvals Queue, Department Consumption, Top Moving Items & Consumption Curve */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 pt-1">
+        {/* Pending Approvals Queue */}
+        <section className="mcc-glass-card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-[#0F3D5E]" />
-              <h3 className="text-sm font-bold text-slate-900">
+              <FileCheck2 className="w-4 h-4 text-[#38BDF8]" />
+              <h3 className="text-sm font-bold text-white">
                 {isAr
-                  ? `حركة الوارد مقابل المنصرف (${periodDays} يوم)`
-                  : `Inward vs. Outward Movement (${periodDays}d)`}
+                  ? `الاعتمادات المعلقة (${totalPendingApprovals})`
+                  : `Pending Approvals (${totalPendingApprovals})`}
               </h3>
             </div>
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[#0D9488]" />
-                {isAr ? 'وارد / إرجاع' : 'Inward'}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[#0F3D5E]" />
-                {isAr ? 'صرف / تسوية سالبة' : 'Outward'}
-              </span>
-            </div>
           </div>
 
-          <div className="h-48 pt-4 flex items-end justify-between gap-2 border-b border-slate-200 pb-2">
-            {movementSeries.map((bucket) => {
-              const inH = bucket.inward > 0 ? Math.max(8, Math.round((bucket.inward / maxSeriesVal) * 140)) : 2;
-              const outH = bucket.outward > 0 ? Math.max(8, Math.round((bucket.outward / maxSeriesVal) * 140)) : 2;
-              return (
+          {totalPendingApprovals === 0 ? (
+            <div className="py-6 px-3 rounded-xl border border-dashed border-white/10 bg-white/[0.02] text-center">
+              <PackageCheck className="w-5 h-5 text-[#2DD4BF] mx-auto mb-1.5" />
+              <p className="text-xs text-slate-300">
+                {isAr ? 'لا توجد مستندات بانتظار الاعتماد' : 'No documents awaiting approval'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {pendingReceipts.slice(0, 3).map((r) => (
                 <div
-                  key={bucket.dateKey}
-                  className="flex-1 flex flex-col items-center justify-end gap-1.5 h-full group relative"
-                  title={`${bucket.dateKey}: +${bucket.inward} / -${bucket.outward}`}
+                  key={r.id}
+                  className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2"
                 >
-                  <div className="flex items-end justify-center gap-1 w-full h-[148px]">
-                    <div
-                      className="w-2.5 sm:w-3.5 rounded-t bg-[#0D9488] transition-all"
-                      style={{ height: `${inH}px` }}
-                    />
-                    <div
-                      className="w-2.5 sm:w-3.5 rounded-t bg-[#0F3D5E] transition-all"
-                      style={{ height: `${outH}px` }}
-                    />
+                  <div className="min-w-0">
+                    <p className="text-xs font-mono-tabular font-bold text-white truncate">
+                      {r.receipt_number}
+                    </p>
+                    <p className="text-[11px] text-amber-300 truncate">
+                      {isAr ? 'استلام وارد' : 'Receipt'} · {r.suppliers?.name || '-'}
+                    </p>
                   </div>
-                  <span className="text-[10px] font-mono-tabular text-slate-500">{bucket.label}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateIntent({
+                        section: 'receiving',
+                        entityType: 'receipt',
+                        entityId: r.id,
+                      })
+                    }
+                    className="px-2.5 py-1 min-h-[30px] rounded-lg bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-xs font-semibold shrink-0 transition-colors"
+                  >
+                    {isAr ? 'مراجعة' : 'Review'}
+                  </button>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+              {pendingCounts.slice(0, 2).map((c) => (
+                <div
+                  key={c.id}
+                  className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-mono-tabular font-bold text-white truncate">
+                      {c.count_number}
+                    </p>
+                    <p className="text-[11px] text-amber-300 truncate">
+                      {isAr ? 'محضر جرد' : 'Stock Count'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateIntent({
+                        section: 'stock_count',
+                        entityType: 'count',
+                        entityId: c.id,
+                        subTab: 'counts',
+                      })
+                    }
+                    className="px-2.5 py-1 min-h-[30px] rounded-lg bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-xs font-semibold shrink-0 transition-colors"
+                  >
+                    {isAr ? 'مراجعة' : 'Review'}
+                  </button>
+                </div>
+              ))}
+              {pendingAdjustments.slice(0, 2).map((a) => (
+                <div
+                  key={a.id}
+                  className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-mono-tabular font-bold text-white truncate">
+                      {a.adjustment_number}
+                    </p>
+                    <p className="text-[11px] text-amber-300 truncate">
+                      {isAr ? 'تسوية مخزنية' : 'Adjustment'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateIntent({
+                        section: 'stock_count',
+                        entityType: 'adjustment',
+                        entityId: a.id,
+                        subTab: 'adjustments',
+                      })
+                    }
+                    className="px-2.5 py-1 min-h-[30px] rounded-lg bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-xs font-semibold shrink-0 transition-colors"
+                  >
+                    {isAr ? 'مراجعة' : 'Review'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
-        <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">
-              {isAr ? 'أكثر الأقسام استهلاكًا' : 'Department Consumption'}
+        {/* Top Consuming Departments */}
+        <section className="mcc-glass-card p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Building className="w-4 h-4 text-[#2DD4BF]" />
+            <h3 className="text-sm font-bold text-white">
+              {isAr ? 'أكثر الأقسام استهلاكًا' : 'Top Consuming Departments'}
             </h3>
-            <Building className="w-4 h-4 text-[#1E56A0]" />
           </div>
-
           {departmentConsumption.length === 0 ? (
-            <p className="text-xs text-slate-500 py-10 text-center">
-              {isAr
-                ? 'لا توجد أذون صرف مرحلة خلال هذه الفترة'
-                : 'No posted stock issues in selected period'}
-            </p>
+            <div className="py-6 px-3 rounded-xl border border-dashed border-white/10 bg-white/[0.02] text-center">
+              <p className="text-xs text-slate-400">
+                {isAr
+                  ? 'لا توجد أذون صرف مرحلة خلال هذه الفترة'
+                  : 'No posted stock issues in selected period'}
+              </p>
+            </div>
           ) : (
-            <div className="space-y-3">
-              {departmentConsumption.map((dept) => {
+            <div className="space-y-2.5">
+              {departmentConsumption.slice(0, 4).map((dept) => {
                 const widthPct = Math.max(
                   6,
                   Math.round((dept.totalUnitsIssued / maxDeptQty) * 100)
@@ -612,19 +701,19 @@ export function DashboardView({
                 return (
                   <div key={dept.departmentId} className="space-y-1">
                     <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="font-medium text-slate-800 truncate">
+                      <span className="text-slate-200 truncate">
                         {isAr ? dept.departmentNameAr : dept.departmentNameEn}
                       </span>
-                      <span className="font-mono-tabular text-slate-600 shrink-0">
-                        {dept.voucherCount} {isAr ? 'إذن' : 'vouchers'} ·{' '}
-                        <strong className="text-slate-900">
+                      <span className="font-mono-tabular text-slate-300 shrink-0">
+                        <strong className="text-white">
                           {dept.totalUnitsIssued.toLocaleString()}
-                        </strong>
+                        </strong>{' '}
+                        ({dept.voucherCount})
                       </span>
                     </div>
-                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-[#1E56A0] rounded-full"
+                        className="h-full bg-gradient-to-r from-[#0EA5E9] to-[#2DD4BF] rounded-full"
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
@@ -634,330 +723,57 @@ export function DashboardView({
             </div>
           )}
         </section>
-      </div>
 
-      {/* Category Summary & Top Moving Items */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="bg-white border border-slate-200 rounded-xl p-5">
-          <h3 className="text-sm font-bold text-slate-900 mb-4">
-            {isAr ? 'ملخص المخزون حسب التصنيف' : 'Inventory Summary by Category'}
-          </h3>
-          {metrics.categorySummary.length === 0 ? (
-            <p className="text-sm text-slate-500 py-8 text-center">
-              {isAr ? 'لا توجد أصناف مسجلة بعد' : 'No items registered yet'}
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {metrics.categorySummary.map((cat) => {
-                const widthPct = Math.max(4, Math.round((cat.totalQuantity / maxCategoryQty) * 100));
-                return (
-                  <div key={cat.category} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-800">
-                        {CATEGORY_LABELS[cat.category]?.[lang] ?? cat.category}
-                      </span>
-                      <span className="font-mono-tabular text-slate-600">
-                        {cat.itemCount} {isAr ? 'صنف' : 'items'} ·{' '}
-                        <strong className="text-slate-900">
-                          {cat.totalQuantity.toLocaleString()}
-                        </strong>
-                      </span>
-                    </div>
-                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-[#0F3D5E] rounded-full"
-                        style={{ width: `${cat.totalQuantity > 0 ? widthPct : 0}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <section className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-slate-900">
+        {/* Top Moving Items */}
+        <section className="mcc-glass-card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white">
               {isAr ? 'أكثر الأصناف حركة' : 'Top Moving Items'}
             </h3>
-            <TrendingUp className="w-4 h-4 text-[#0D9488]" />
+            <TrendingUp className="w-4 h-4 text-[#2DD4BF]" />
           </div>
           {metrics.topMovingItems.length === 0 ? (
-            <p className="text-sm text-slate-500 py-8 text-center">
-              {isAr ? 'لا توجد حركات مخزون مسجلة بعد' : 'No stock movements recorded yet'}
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 text-start font-semibold">{isAr ? 'الكود' : 'Code'}</th>
-                    <th className="py-2 text-start font-semibold">{isAr ? 'الصنف' : 'Item'}</th>
-                    <th className="py-2 text-end font-semibold">{isAr ? 'الحركات' : 'Moves'}</th>
-                    <th className="py-2 text-end font-semibold">{isAr ? 'الكمية' : 'Qty'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {metrics.topMovingItems.map((row) => (
-                    <tr
-                      key={row.itemId}
-                      onClick={() =>
-                        navigateIntent({ section: 'items', entityType: 'item', entityId: row.itemId })
-                      }
-                      className="hover:bg-slate-50 cursor-pointer"
-                    >
-                      <td className="py-2.5 font-mono-tabular font-semibold text-[#1E56A0]">
-                        {row.itemCode}
-                      </td>
-                      <td className="py-2.5 font-medium text-slate-900">
-                        {isAr ? row.nameAr : row.nameEn}
-                      </td>
-                      <td className="py-2.5 text-end font-mono-tabular text-slate-600">
-                        {row.movementCount}
-                      </td>
-                      <td className="py-2.5 text-end font-mono-tabular font-semibold text-slate-900">
-                        {row.totalQuantityMoved.toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Bottom Section: Recent Movements + Pending Queue + Critical Alerts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <section className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-slate-900">
-              {isAr ? 'أحدث حركات المخزون' : 'Latest Stock Movements'}
-            </h3>
-            <button
-              type="button"
-              onClick={() => navigateIntent({ section: 'inventory', subTab: 'movements' })}
-              className="text-xs font-semibold text-[#1E56A0] hover:underline"
-            >
-              {isAr ? 'عرض سجل الحركات' : 'View Ledger'}
-            </button>
-          </div>
-          {recentMovements.length === 0 ? (
-            <p className="text-sm text-slate-500 py-8 text-center">
-              {isAr ? 'لا توجد حركات مخزون بعد' : 'No stock movements yet'}
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 text-start font-semibold">{isAr ? 'رقم الحركة' : 'Movement #'}</th>
-                    <th className="py-2 text-start font-semibold">{isAr ? 'الصنف' : 'Item'}</th>
-                    <th className="py-2 text-start font-semibold">{isAr ? 'النوع' : 'Type'}</th>
-                    <th className="py-2 text-end font-semibold">{isAr ? 'التغير' : 'Change'}</th>
-                    <th className="py-2 text-end font-semibold">{isAr ? 'الرصيد بعد' : 'Balance'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {recentMovements.map((mov) => (
-                    <tr key={mov.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 font-mono-tabular text-slate-700">
-                        {mov.movement_number}
-                      </td>
-                      <td className="py-2.5 text-slate-900 font-medium">
-                        {mov.items ? (isAr ? mov.items.name_ar : mov.items.name_en) : mov.item_id}
-                      </td>
-                      <td className="py-2.5 text-slate-600">
-                        {MOVEMENT_TYPE_LABELS[mov.movement_type]?.[lang] ?? mov.movement_type}
-                      </td>
-                      <td
-                        className={`py-2.5 text-end font-mono-tabular font-semibold ${
-                          mov.quantity_change >= 0 ? 'text-teal-700' : 'text-red-700'
-                        }`}
-                      >
-                        {mov.quantity_change >= 0 ? `+${mov.quantity_change}` : mov.quantity_change}
-                      </td>
-                      <td className="py-2.5 text-end font-mono-tabular text-slate-900">
-                        {mov.balance_after}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <div className="space-y-6">
-          <section className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-slate-900">
-                {isAr
-                  ? `الاعتمادات المعلقة (${totalPendingAll})`
-                  : `Pending Approvals (${totalPendingAll})`}
-              </h3>
-              <FileCheck2 className="w-4 h-4 text-[#0F3D5E]" />
-            </div>
-            {totalPendingAll === 0 ? (
-              <p className="text-xs text-slate-500 py-5 text-center">
-                {isAr ? 'لا توجد مستندات معلقة' : 'No pending documents'}
+            <div className="py-6 px-3 rounded-xl border border-dashed border-white/10 bg-white/[0.02] text-center">
+              <p className="text-xs text-slate-400">
+                {isAr ? 'لا توجد حركات مسجلة بعد' : 'No stock movements recorded yet'}
               </p>
-            ) : (
-              <div className="space-y-2">
-                {pendingReceipts.slice(0, 4).map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-mono-tabular font-bold text-slate-900 truncate">
-                        {r.receipt_number}
-                      </p>
-                      <p className="text-[11px] text-amber-700 truncate">
-                        {isAr ? 'استلام وارد' : 'Stock Receipt'} · {r.suppliers?.name || ''}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigateIntent({
-                          section: 'receiving',
-                          entityType: 'receipt',
-                          entityId: r.id,
-                        })
-                      }
-                      className="px-2.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 shrink-0"
-                    >
-                      {isAr ? 'مراجعة' : 'Review'}
-                    </button>
-                  </div>
-                ))}
-                {pendingCounts.slice(0, 2).map((c) => (
-                  <div
-                    key={c.id}
-                    className="p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-mono-tabular font-bold text-slate-900 truncate">
-                        {c.count_number}
-                      </p>
-                      <p className="text-[11px] text-amber-700 truncate">
-                        {isAr ? 'محضر جرد' : 'Inventory Count'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigateIntent({
-                          section: 'stock_count',
-                          entityType: 'count',
-                          entityId: c.id,
-                          subTab: 'counts',
-                        })
-                      }
-                      className="px-2.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 shrink-0"
-                    >
-                      {isAr ? 'مراجعة' : 'Review'}
-                    </button>
-                  </div>
-                ))}
-                {pendingAdjustments.slice(0, 2).map((a) => (
-                  <div
-                    key={a.id}
-                    className="p-2.5 rounded-lg border border-slate-200 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-mono-tabular font-bold text-slate-900 truncate">
-                        {a.adjustment_number}
-                      </p>
-                      <p className="text-[11px] text-amber-700 truncate">
-                        {isAr ? 'تسوية مخزنية' : 'Stock Adjustment'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigateIntent({
-                          section: 'stock_count',
-                          entityType: 'adjustment',
-                          entityId: a.id,
-                          subTab: 'adjustments',
-                        })
-                      }
-                      className="px-2.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800 shrink-0"
-                    >
-                      {isAr ? 'مراجعة' : 'Review'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Critical Stock, Expiry & Maintenance Alerts */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-slate-900">
-                {isAr ? 'تنبيهات المخزون والصلاحية والصيانة' : 'Critical Stock & Expiry Alerts'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => onNavigate('notifications')}
-                className="text-xs font-semibold text-[#1E56A0] hover:underline"
-              >
-                {isAr ? 'الكل' : 'All'}
-              </button>
             </div>
-            {criticalAlerts.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
-                {isAr ? 'جميع المستويات والتشغيلات في النطاق الآمن' : 'All stock and expiry levels nominal'}
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {criticalAlerts.map((al) => (
-                  <button
-                    key={al.id}
-                    type="button"
-                    onClick={() => navigateIntent(al.intent)}
-                    className="w-full p-2.5 rounded-lg border border-slate-200 hover:border-[#1E56A0] text-start transition-colors space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold text-slate-900 truncate">
-                        {isAr ? al.titleAr : al.titleEn}
-                      </p>
-                      <StatusBadge
-                        domain={
-                          al.category === 'expiry_alerts'
-                            ? 'expiry'
-                            : al.category === 'maintenance_alerts'
-                            ? 'maintenance'
-                            : 'item_stock'
-                        }
-                        status={
-                          al.category === 'expiry_alerts'
-                            ? al.severity === 'critical'
-                              ? 'expired'
-                              : 'expiring_soon'
-                            : al.category === 'maintenance_alerts'
-                            ? 'open'
-                            : al.severity === 'critical'
-                            ? 'out_of_stock'
-                            : 'low_stock'
-                        }
-                        lang={lang}
-                      />
-                    </div>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {isAr ? al.subtitleAr : al.subtitleEn}
+          ) : (
+            <div className="space-y-2">
+              {metrics.topMovingItems.slice(0, 4).map((row) => (
+                <button
+                  key={row.itemId}
+                  type="button"
+                  onClick={() =>
+                    navigateIntent({ section: 'items', entityType: 'item', entityId: row.itemId })
+                  }
+                  className="w-full p-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center justify-between gap-2 text-xs transition-colors"
+                >
+                  <div className="min-w-0 text-start">
+                    <p className="font-semibold text-white truncate">
+                      {isAr ? row.nameAr : row.nameEn}
                     </p>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+                    <p className="text-[10px] font-mono-tabular text-[#38BDF8]">
+                      {row.itemCode}
+                    </p>
+                  </div>
+                  <div className="text-end font-mono-tabular shrink-0">
+                    <p className="font-bold text-[#2DD4BF]">
+                      {row.totalQuantityMoved.toLocaleString()}
+                    </p>
+                    <p className="text-[10px] text-slate-400">
+                      {row.movementCount} {isAr ? 'حركة' : 'moves'}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
+
+      {/* Optional Trend Detail Strip */}
+      <ConsumptionTrendChart lang={lang} series={consumptionTrend} periodDays={periodDays} />
     </div>
   );
 }

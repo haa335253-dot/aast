@@ -16,6 +16,19 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     const isAr =
       typeof document !== 'undefined' ? document.documentElement.lang !== 'en' : true;
+    const msg = error?.message || '';
+    const isChunkError =
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed') ||
+      msg.includes('Loading chunk');
+    if (isChunkError) {
+      return {
+        hasError: true,
+        friendlyMessage: isAr
+          ? 'تم تحديث ملفات النظام في الخادم. يرجى إعادة تحميل الصفحة لتحميل النسخة الأحدث.'
+          : 'Application modules were updated on the server. Please reload the page to load the latest version.',
+      };
+    }
     const details = extractFirebaseErrorDetails(error);
     const hasStructured = Boolean(details.path || details.code || details.operationType);
     return {

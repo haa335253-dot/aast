@@ -6,8 +6,10 @@ import type {
   Item,
   MainCategory,
   ReturnStatus,
+  StockIssue,
   StockMovement,
   StockReceipt,
+  Warehouse,
 } from '../types/erp';
 
 export type ExpiryStatus = 'expired' | 'expiring_soon' | 'normal' | 'no_expiry';
@@ -349,14 +351,23 @@ export function buildItemCardLedger(
 export interface DashboardMetrics {
   totalItems: number;
   activeItems: number;
+  totalWarehousesCount: number;
+  activeWarehousesCount: number;
   totalAvailableQuantity: number;
   totalReservedQuantity: number;
+  outOfStockCount: number;
   belowMinimumCount: number;
   nearReorderCount: number;
   expiringSoonBatchesCount: number;
   expiredBatchesCount: number;
   receivedInPeriodQuantity: number;
   issuedInPeriodQuantity: number;
+  receiptsCount: number;
+  postedReceiptsCount: number;
+  receiptsInPeriodCount: number;
+  issuesCount: number;
+  postedIssuesCount: number;
+  issuesInPeriodCount: number;
   pendingApprovalCount: number;
   categorySummary: Array<{
     category: MainCategory;
@@ -379,6 +390,8 @@ export function computeDashboardMetrics(params: {
   batches: InventoryBatch[];
   receipts: StockReceipt[];
   movements: StockMovement[];
+  warehouses?: Warehouse[];
+  stockIssues?: StockIssue[];
   periodDays?: number;
   referenceDate?: Date;
 }): DashboardMetrics {
@@ -388,6 +401,8 @@ export function computeDashboardMetrics(params: {
     batches,
     receipts,
     movements,
+    warehouses = [],
+    stockIssues = [],
     periodDays = 30,
     referenceDate = new Date(),
   } = params;
@@ -403,6 +418,7 @@ export function computeDashboardMetrics(params: {
 
   let totalAvailableQuantity = 0;
   let totalReservedQuantity = 0;
+  let outOfStockCount = 0;
   let belowMinimumCount = 0;
   let nearReorderCount = 0;
   const catMap = new Map<MainCategory, { itemCount: number; totalQuantity: number }>();
@@ -413,6 +429,9 @@ export function computeDashboardMetrics(params: {
     if (item.status === 'active') {
       totalAvailableQuantity += bal.available;
       totalReservedQuantity += bal.reserved;
+      if (qty <= 0) {
+        outOfStockCount += 1;
+      }
       if (qty < Number(item.min_stock_level)) {
         belowMinimumCount += 1;
       } else if (item.reorder_level > 0 && qty <= Number(item.reorder_level)) {
@@ -471,6 +490,21 @@ export function computeDashboardMetrics(params: {
 
   const pendingApprovalCount = receipts.filter((r) => r.status === 'pending_approval').length;
 
+  const activeWarehousesCount = warehouses.filter((w) => w.status === 'active').length;
+  const postedReceiptsCount = receipts.filter((r) => r.status === 'posted').length;
+  const receiptsInPeriodCount = receipts.filter((r) => {
+    const ms = new Date((r.receipt_date || r.created_at).slice(0, 10) + 'T00:00:00Z').getTime();
+    return Number.isFinite(ms) && ms >= cutoffMs;
+  }).length;
+
+  const postedIssuesCount = stockIssues.filter(
+    (i) => i.status === 'posted' || i.status === 'partially_issued'
+  ).length;
+  const issuesInPeriodCount = stockIssues.filter((i) => {
+    const ms = new Date((i.issue_date || i.created_at).slice(0, 10) + 'T00:00:00Z').getTime();
+    return Number.isFinite(ms) && ms >= cutoffMs;
+  }).length;
+
   const categorySummary = Array.from(catMap.entries()).map(([category, stats]) => ({
     category,
     itemCount: stats.itemCount,
@@ -480,14 +514,23 @@ export function computeDashboardMetrics(params: {
   return {
     totalItems: items.length,
     activeItems: items.filter((i) => i.status === 'active').length,
+    totalWarehousesCount: warehouses.length,
+    activeWarehousesCount,
     totalAvailableQuantity: Number(totalAvailableQuantity.toFixed(3)),
     totalReservedQuantity: Number(totalReservedQuantity.toFixed(3)),
+    outOfStockCount,
     belowMinimumCount,
     nearReorderCount,
     expiringSoonBatchesCount,
     expiredBatchesCount,
     receivedInPeriodQuantity: Number(receivedInPeriodQuantity.toFixed(3)),
     issuedInPeriodQuantity: Number(issuedInPeriodQuantity.toFixed(3)),
+    receiptsCount: receipts.length,
+    postedReceiptsCount,
+    receiptsInPeriodCount,
+    issuesCount: stockIssues.length,
+    postedIssuesCount,
+    issuesInPeriodCount,
     pendingApprovalCount,
     categorySummary,
     topMovingItems,

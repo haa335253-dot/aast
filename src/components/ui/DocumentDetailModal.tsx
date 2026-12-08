@@ -58,16 +58,16 @@ export function DocumentDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print"
+      className="fixed inset-0 z-40 bg-[#061829]/60 backdrop-blur-[2px] flex items-center justify-center p-4 no-print"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#DCE4EE] shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 bg-white">
+        <div className="px-6 py-4 border-b border-[#DCE4EE] flex flex-wrap items-center justify-between gap-3 shrink-0 bg-[#F8FAFD]">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">{title}</h3>
-            <span className="font-mono-tabular text-sm font-bold text-[#0F3D5E] bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-0.5 rounded-md">
+            <span className="font-mono-tabular text-xs font-bold text-[#38BDF8] bg-[#0B243B] px-2.5 py-1 rounded-md">
               {documentNumber}
             </span>
             <StatusBadge domain={statusDomain} status={status} lang={lang} />
@@ -132,7 +132,7 @@ export function DocumentDetailModal({
           ) : (
             <>
               {/* Metadata summary */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl border border-[#DCE4EE] bg-[#F4F7FB]">
                 {metadata.map((item, idx) => (
                   <div key={idx} className="min-w-0">
                     <p className="text-xs text-slate-500 mb-0.5">{item.label}</p>

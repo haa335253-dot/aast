@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Power, X } from 'lucide-react';
+import { Building, Pencil, Plus, Power, X } from 'lucide-react';
 import type { Department, EntityStatus, UserProfile } from '../types/erp';
 import { UI_TEXT, type Language } from '../lib/i18n';
 import { hasPermission } from '../lib/permissions';
@@ -9,6 +9,7 @@ import type { NavigationIntent } from '../lib/erpUiLogic';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface DepartmentsViewProps {
   lang: Language;
@@ -294,6 +295,23 @@ export function DepartmentsView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={Building}
+        title={isAr ? 'الأقسام والوحدات العلاجية بالمستشفى' : 'Hospital Departments & Wards'}
+        subtitle={
+          isAr
+            ? 'إدارة بيانات الأقسام الطبية والإدارية ومراكز التكلفة المسؤولة عن طلبات الصرف'
+            : 'Manage clinical departments, surgical units, and requisition cost centers'
+        }
+        stats={[
+          { label: isAr ? 'الأقسام' : 'Departments', value: departments.length.toLocaleString() },
+          {
+            label: isAr ? 'نشط' : 'Active',
+            value: departments.filter((d) => d.status === 'active').length.toLocaleString(),
+            tone: 'teal',
+          },
+        ]}
+      />
       <DataTable
         tableId="departments"
         lang={lang}

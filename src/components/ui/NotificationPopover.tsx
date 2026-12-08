@@ -38,12 +38,12 @@ export function NotificationPopover({
       onClick={onClose}
     >
       <div
-        className="absolute top-16 end-4 sm:end-6 w-[360px] max-w-[calc(100vw-2rem)] bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden"
+        className="absolute top-16 end-4 sm:end-6 w-[360px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-[#DCE4EE] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/70">
+        <div className="px-4 py-3 border-b border-[#DCE4EE] flex items-center justify-between gap-2 bg-[#F8FAFD]">
           <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-[#0F3D5E]" />
+            <Bell className="w-4 h-4 text-[#0B243B]" />
             <span className="text-sm font-bold text-slate-900">
               {isAr ? 'الإشعارات والتنبيهات' : 'Alerts & Notifications'}
             </span>
@@ -114,14 +114,14 @@ export function NotificationPopover({
           )}
         </div>
 
-        <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50">
+        <div className="px-4 py-2.5 border-t border-[#DCE4EE] bg-[#F4F7FB]">
           <button
             type="button"
             onClick={() => {
               onViewAll();
               onClose();
             }}
-            className="w-full py-2 rounded-lg bg-[#0F3D5E] text-white text-xs font-semibold hover:bg-[#0B2D46] transition-colors"
+            className="w-full py-2 rounded-lg bg-[#0B243B] text-white text-xs font-semibold hover:bg-[#0F3D5E] transition-colors"
           >
             {t.viewAllNotifications}
           </button>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   CheckCircle2,
+  ClipboardList,
   Eye,
   FileUp,
   Paperclip,
@@ -39,6 +40,7 @@ import { StatusBadge } from './ui/StatusBadge';
 import { DocumentDetailModal } from './ui/DocumentDetailModal';
 import type { TimelineStep } from './ui/DocumentTimeline';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface IssueRequestsViewProps {
   lang: Language;
@@ -538,6 +540,30 @@ export function IssueRequestsView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={ClipboardList}
+        title={isAr ? 'طلبات صرف الأقسام الطبية' : 'Department Issue Requests'}
+        subtitle={
+          isAr
+            ? 'تسجيل ومتابعة احتياجات الأقسام والوحدات العلاجية وتوجيهها للصرف المخزني الفوري'
+            : 'Record ward supply requisitions and track immediate FEFO warehouse fulfillment'
+        }
+        stats={[
+          { label: isAr ? 'الإجمالي' : 'Total', value: issueRequests.length.toLocaleString() },
+          {
+            label: isAr ? 'مفتوح / جزئي' : 'Open',
+            value: issueRequests
+              .filter((r) => r.status === 'open' || r.status === 'partially_issued')
+              .length.toLocaleString(),
+            tone: 'blue',
+          },
+          {
+            label: isAr ? 'مكتمل' : 'Fulfilled',
+            value: issueRequests.filter((r) => r.status === 'fully_issued').length.toLocaleString(),
+            tone: 'teal',
+          },
+        ]}
+      />
       <DataTable
         tableId="issue_requests"
         lang={lang}

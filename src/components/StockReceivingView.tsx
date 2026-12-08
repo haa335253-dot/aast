@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Eye,
   FileUp,
+  PackageCheck,
   Paperclip,
   Pencil,
   Plus,
@@ -52,6 +53,7 @@ import { StatusBadge } from './ui/StatusBadge';
 import { DocumentDetailModal } from './ui/DocumentDetailModal';
 import type { TimelineStep } from './ui/DocumentTimeline';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface StockReceivingViewProps {
   lang: Language;
@@ -607,6 +609,28 @@ export function StockReceivingView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={PackageCheck}
+        title={isAr ? 'الاستلام الوارد والفحص المخزني' : 'Stock Receiving & Quality Inspection'}
+        subtitle={
+          isAr
+            ? 'تسجيل إمدادات الموردين والتحقق من أرقام التشغيلات وتواريخ الصلاحية واعتماد الترحيل'
+            : 'Inspect supplier deliveries, validate batch expiry dates, and approve stock postings'
+        }
+        stats={[
+          { label: isAr ? 'المستندات' : 'Receipts', value: receipts.length.toLocaleString() },
+          {
+            label: isAr ? 'بانتظار الاعتماد' : 'Pending',
+            value: receipts.filter((r) => r.status === 'pending_approval').length.toLocaleString(),
+            tone: 'amber',
+          },
+          {
+            label: isAr ? 'مرحّل' : 'Posted',
+            value: receipts.filter((r) => r.status === 'posted').length.toLocaleString(),
+            tone: 'teal',
+          },
+        ]}
+      />
       <DataTable
         tableId="stock_receipts"
         lang={lang}

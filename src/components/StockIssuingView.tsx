@@ -44,6 +44,7 @@ import { StatusBadge } from './ui/StatusBadge';
 import { DocumentDetailModal } from './ui/DocumentDetailModal';
 import type { TimelineStep } from './ui/DocumentTimeline';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface StockIssuingViewProps {
   lang: Language;
@@ -692,6 +693,28 @@ export function StockIssuingView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={ArrowUpRight}
+        title={isAr ? 'الصرف المخزني المباشر والمرتبط بطلب' : 'Stock Issuing & FEFO Dispatch'}
+        subtitle={
+          isAr
+            ? 'إصدار أذون الصرف للأقسام مع اختيار التشغيلات الأقرب انتهاءً والتوقيع الإلكتروني للاستلام'
+            : 'Dispatch stock vouchers with FEFO batch allocation and digital ward recipient signature'
+        }
+        stats={[
+          { label: isAr ? 'أذون الصرف' : 'Vouchers', value: stockIssues.length.toLocaleString() },
+          {
+            label: isAr ? 'طلبات جاهزة للصرف' : 'Ready Requests',
+            value: issuableRequests.length.toLocaleString(),
+            tone: 'blue',
+          },
+          {
+            label: isAr ? 'مرحّل' : 'Posted',
+            value: stockIssues.filter((s) => s.status === 'posted').length.toLocaleString(),
+            tone: 'teal',
+          },
+        ]}
+      />
       <DataTable
         tableId="stock_issues"
         lang={lang}

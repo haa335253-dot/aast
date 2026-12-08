@@ -27,6 +27,7 @@ import { formatFirebaseError } from '../lib/firebaseError';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface UsersAndAuditViewProps {
   lang: Language;
@@ -465,36 +466,56 @@ export function UsersAndAuditView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={Users}
+        title={isAr ? 'إدارة المستخدمين وسجل التدقيق' : 'Users, Permissions & Audit Trail'}
+        subtitle={
+          isAr
+            ? 'إدارة حسابات الموظفين والأدوار والصلاحيات ومراجعة سجل العمليات غير القابل للتعديل'
+            : 'Manage staff accounts, role access governance, and immutable security audit logs'
+        }
+        stats={[
+          { label: isAr ? 'المستخدمون' : 'Users', value: users.length.toLocaleString() },
+          {
+            label: isAr ? 'نشط' : 'Active',
+            value: users.filter((u) => u.is_active).length.toLocaleString(),
+            tone: 'teal',
+          },
+          { label: isAr ? 'سجلات التدقيق' : 'Audit Events', value: auditLogs.length.toLocaleString(), tone: 'blue' },
+        ]}
+      />
       {/* Sub-Tabs */}
-      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
-        {canManageUsers && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('users')}
-            className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'users'
-                ? 'bg-white text-[#0F3D5E] shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>{isAr ? 'المستخدمون والأدوار' : 'Users & Roles'}</span>
-          </button>
-        )}
-        {canViewAudit && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('audit')}
-            className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'audit'
-                ? 'bg-white text-[#0F3D5E] shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Shield className="w-4 h-4" />
-            <span>{isAr ? 'سجل التدقيق (Audit Log)' : 'Immutable Audit Log'}</span>
-          </button>
-        )}
+      <div className="mcc-card p-3 flex flex-wrap items-center gap-3 no-print">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#F4F7FB] rounded-lg border border-[#DCE4EE]">
+          {canManageUsers && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('users')}
+              className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'users'
+                  ? 'bg-[#0B243B] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>{isAr ? 'المستخدمون والأدوار' : 'Users & Roles'}</span>
+            </button>
+          )}
+          {canViewAudit && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'audit'
+                  ? 'bg-[#0B243B] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Shield className="w-4 h-4" />
+              <span>{isAr ? 'سجل التدقيق (Audit Log)' : 'Immutable Audit Log'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {activeTab === 'users' && canManageUsers && (

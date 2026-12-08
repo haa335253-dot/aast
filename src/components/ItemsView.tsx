@@ -61,6 +61,7 @@ import { BarcodeLabelModal, BarcodeScannerModal, type PrintableBarcodeEntry } fr
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface ItemsViewProps {
   lang: Language;
@@ -925,6 +926,33 @@ export function ItemsView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={Package}
+        title={isAr ? 'دليل الأصناف والمستلزمات الطبية' : 'Hospital Item Catalog'}
+        subtitle={
+          isAr
+            ? 'إدارة بيانات الأصناف والباركود وحدود الأمان والوحدات البديلة'
+            : 'Manage formulary items, barcodes, safety thresholds, and multi-UOM conversions'
+        }
+        stats={[
+          { label: isAr ? 'الإجمالي' : 'Total', value: items.length.toLocaleString() },
+          {
+            label: isAr ? 'نشط' : 'Active',
+            value: items.filter((it) => it.status === 'active').length.toLocaleString(),
+            tone: 'teal',
+          },
+          {
+            label: isAr ? 'منخفض / نافد' : 'Alert',
+            value: items
+              .filter((it) => {
+                const st = itemSummaryMap.get(it.id)?.stockStatus;
+                return st === 'low_stock' || st === 'out_of_stock';
+              })
+              .length.toLocaleString(),
+            tone: 'amber',
+          },
+        ]}
+      />
       <DataTable
         tableId="items_catalog"
         lang={lang}

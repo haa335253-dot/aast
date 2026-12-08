@@ -60,6 +60,7 @@ import { StatusBadge } from './ui/StatusBadge';
 import { DocumentDetailModal } from './ui/DocumentDetailModal';
 import { DocumentTimeline, type TimelineStep } from './ui/DocumentTimeline';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface StockCountAndAdjustmentsViewProps {
   lang: Language;
@@ -912,15 +913,36 @@ export function StockCountAndAdjustmentsView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={ClipboardCheck}
+        title={isAr ? 'الجرد الفعلي والتسويات المخزنية' : 'Physical Counts & Stock Adjustments'}
+        subtitle={
+          isAr
+            ? 'إدارة جلسات الجرد الأعمى والمقارنة الدفترية وتسويات الفروق وفق دورة الاعتماد المستقل'
+            : 'Execute blind physical count sessions and governed variance adjustments'
+        }
+        stats={[
+          { label: isAr ? 'جلسات الجرد' : 'Counts', value: inventoryCounts.length.toLocaleString() },
+          { label: isAr ? 'التسويات' : 'Adjustments', value: stockAdjustments.length.toLocaleString(), tone: 'blue' },
+          {
+            label: isAr ? 'بانتظار الاعتماد' : 'Pending',
+            value: (
+              inventoryCounts.filter((c) => c.status === 'pending_approval').length +
+              stockAdjustments.filter((a) => a.status === 'pending_approval').length
+            ).toLocaleString(),
+            tone: 'amber',
+          },
+        ]}
+      />
       {/* Sub-navigation switch bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+      <div className="mcc-card p-3 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="inline-flex flex-wrap rounded-lg border border-[#DCE4EE] bg-[#F4F7FB] p-1">
           <button
             type="button"
             onClick={() => setSubTab('counts')}
             className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
               subTab === 'counts'
-                ? 'bg-[#0F3D5E] text-white'
+                ? 'bg-[#0B243B] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white'
             }`}
           >
@@ -936,7 +958,7 @@ export function StockCountAndAdjustmentsView({
             onClick={() => setSubTab('adjustments')}
             className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
               subTab === 'adjustments'
-                ? 'bg-[#0F3D5E] text-white'
+                ? 'bg-[#0B243B] text-white shadow-sm'
                 : 'text-slate-700 hover:bg-white'
             }`}
           >

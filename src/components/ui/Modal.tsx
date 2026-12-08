@@ -26,7 +26,7 @@ export function Modal({ open, onClose, title, size = 'lg', children }: ModalProp
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print"
+      className="fixed inset-0 z-40 bg-[#061829]/60 backdrop-blur-[2px] flex items-center justify-center p-4 no-print"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -35,15 +35,15 @@ export function Modal({ open, onClose, title, size = 'lg', children }: ModalProp
       }}
     >
       <div
-        className={`bg-white rounded-xl border border-slate-200 shadow-xl w-full ${maxWidthClass} max-h-[92vh] flex flex-col overflow-hidden`}
+        className={`bg-white rounded-2xl border border-[#DCE4EE] shadow-2xl w-full ${maxWidthClass} max-h-[92vh] flex flex-col overflow-hidden`}
       >
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 bg-white">
+        <div className="px-5 py-4 border-b border-[#DCE4EE] flex items-center justify-between gap-3 shrink-0 bg-[#F8FAFD]">
           <h3 className="text-base font-bold text-slate-900 truncate">{title}</h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-white border border-transparent hover:border-[#DCE4EE] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>

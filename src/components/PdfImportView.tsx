@@ -826,26 +826,31 @@ export function PdfImportView({
   return (
     <div className="space-y-6">
       {/* Top Bar: Title + Workspace Mode Switcher + Sample Template */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white rounded-xl border border-slate-200 p-5">
-        <div className="space-y-1">
-          <h2 className="text-lg font-bold text-slate-900">
-            {isAr ? 'استيراد الأصناف والأرصدة من ملفات PDF' : 'PDF Inventory Import'}
-          </h2>
-          <p className="text-xs text-slate-500">
-            {isAr
-              ? 'قراءة الجداول متعددة الصفحات، التحقق من الكود والباركود لمنع التكرار، والترحيل الموثق للأرصدة الافتتاحية أو الوارد.'
-              : 'Extract multi-page Arabic/English PDF tables, verify catalog matches without duplicates, and post documented ledger movements.'}
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mcc-card p-5">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#0B243B] text-[#38BDF8] flex items-center justify-center shrink-0">
+            <FileUp className="w-5 h-5" />
+          </div>
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              {isAr ? 'استيراد الأصناف والأرصدة من ملفات PDF' : 'PDF Inventory Import'}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {isAr
+                ? 'قراءة الجداول متعددة الصفحات، التحقق من الكود والباركود لمنع التكرار، والترحيل الموثق للأرصدة الافتتاحية أو الوارد.'
+                : 'Extract multi-page Arabic/English PDF tables, verify catalog matches without duplicates, and post documented ledger movements.'}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex items-center gap-1 p-1 bg-[#F4F7FB] border border-[#DCE4EE] rounded-lg">
             <button
               type="button"
               onClick={() => setActiveTab('wizard')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 activeTab === 'wizard'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-[#0B243B] text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -857,7 +862,7 @@ export function PdfImportView({
               onClick={() => setActiveTab('history')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 activeTab === 'history'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-[#0B243B] text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >

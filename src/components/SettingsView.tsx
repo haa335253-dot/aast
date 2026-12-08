@@ -5,6 +5,7 @@ import {
   Database,
   Image as ImageIcon,
   Plus,
+  Settings,
   Trash2,
   Upload,
   Warehouse as WarehouseIcon,
@@ -20,6 +21,7 @@ import { saveWarehouse } from '../lib/erpMasterTransactions';
 import { formatFirebaseError } from '../lib/firebaseError';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface SettingsViewProps {
   lang: Language;
@@ -261,11 +263,28 @@ export function SettingsView({
 
   return (
     <div className="space-y-6">
+      <CommandPageHeader
+        icon={Settings}
+        title={isAr ? 'إعدادات النظام والمخازن والهوية الرسمية' : 'System Settings, Warehouses & Identity'}
+        subtitle={
+          isAr
+            ? 'إدارة شعار المستشفى الرسمي للمطبوعات وتكوين شبكة المخازن الرئيسية والفرعية'
+            : 'Configure institutional print logo, central/sub-warehouses, and platform configuration'
+        }
+        stats={[
+          { label: isAr ? 'المخازن' : 'Warehouses', value: warehouses.length.toLocaleString() },
+          {
+            label: isAr ? 'الشعار الرسمي' : 'Print Logo',
+            value: currentLogo ? (isAr ? 'مفعّل' : 'Configured') : isAr ? 'غير مرفوع' : 'Missing',
+            tone: currentLogo ? 'teal' : 'amber',
+          },
+        ]}
+      />
       {/* Official Hospital Logo & Print Identity */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#0F3D5E] flex items-center justify-center shrink-0">
+      <div className="mcc-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE4EE] pb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#0B243B] text-[#38BDF8] flex items-center justify-center shrink-0">
               <ImageIcon className="w-5 h-5" />
             </div>
             <div>
@@ -293,7 +312,7 @@ export function SettingsView({
                 type="button"
                 disabled={logoUploading}
                 onClick={() => logoInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-[#0F3D5E] text-white text-xs font-semibold hover:bg-[#0B2D46] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-[#0B243B] text-white text-xs font-semibold hover:bg-[#0F3D5E] disabled:opacity-60 transition-colors"
               >
                 <Upload className="w-4 h-4" />
                 <span>

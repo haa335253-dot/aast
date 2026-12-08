@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Power, X } from 'lucide-react';
+import { Pencil, Plus, Power, Truck, X } from 'lucide-react';
 import type { EntityStatus, Supplier, UserProfile } from '../types/erp';
 import { UI_TEXT, type Language } from '../lib/i18n';
 import { hasPermission } from '../lib/permissions';
@@ -9,6 +9,7 @@ import type { NavigationIntent } from '../lib/erpUiLogic';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface SuppliersViewProps {
   lang: Language;
@@ -275,6 +276,23 @@ export function SuppliersView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={Truck}
+        title={isAr ? 'سجل الموردين والشركات الموردة' : 'Hospital Vendors & Suppliers'}
+        subtitle={
+          isAr
+            ? 'تحديث بيانات الشركات الموردة للمستلزمات والأجهزة الطبية وسجل جهات الاتصال'
+            : 'Maintain approved medical suppliers, vendor codes, and contact directories'
+        }
+        stats={[
+          { label: isAr ? 'الموردون' : 'Suppliers', value: suppliers.length.toLocaleString() },
+          {
+            label: isAr ? 'نشط' : 'Active',
+            value: suppliers.filter((s) => s.status === 'active').length.toLocaleString(),
+            tone: 'teal',
+          },
+        ]}
+      />
       <DataTable
         tableId="suppliers"
         lang={lang}

@@ -54,6 +54,7 @@ import { DataTable, type DataTableColumn } from './ui/DataTable';
 import { StatusBadge } from './ui/StatusBadge';
 import { DocumentDetailModal } from './ui/DocumentDetailModal';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface EquipmentAssetsViewProps {
   lang: Language;
@@ -757,29 +758,52 @@ export function EquipmentAssetsView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={Stethoscope}
+        title={isAr ? 'سجل الأجهزة الطبية والأصول والصيانة' : 'Biomedical Equipment & Maintenance'}
+        subtitle={
+          isAr
+            ? 'إدارة العهدة الطبية للأقسام وحركات النقل وجدولة الصيانة الوقائية والطارئة'
+            : 'Track clinical asset custody, department transfers, and preventive/corrective maintenance'
+        }
+        stats={[
+          { label: isAr ? 'الأجهزة' : 'Assets', value: assets.length.toLocaleString() },
+          {
+            label: isAr ? 'بعهدة الأقسام' : 'In Use',
+            value: assets.filter((a) => a.status === 'assigned' || a.status === 'in_use').length.toLocaleString(),
+            tone: 'teal',
+          },
+          {
+            label: isAr ? 'مستحق للصيانة' : 'Maint. Due',
+            value: dueAlerts.length.toLocaleString(),
+            tone: dueAlerts.length > 0 ? 'danger' : 'default',
+          },
+        ]}
+      />
+
       {/* KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 no-print">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="mcc-card p-4">
           <span className="text-xs font-medium text-slate-500">
             {isAr ? 'إجمالي الأجهزة والأصول' : 'Total Assets'}
           </span>
           <p className="text-2xl font-bold text-slate-900 font-mono-tabular mt-1">{assets.length}</p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="mcc-card p-4">
           <span className="text-xs font-medium text-slate-500">{isAr ? 'بالمخزن' : 'In Stock'}</span>
           <p className="text-2xl font-bold text-[#0F3D5E] font-mono-tabular mt-1">
             {assets.filter((a) => a.status === 'in_stock').length}
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="mcc-card p-4">
           <span className="text-xs font-medium text-slate-500">
             {isAr ? 'بعهدة الأقسام' : 'Assigned / In Use'}
           </span>
-          <p className="text-2xl font-bold text-teal-700 font-mono-tabular mt-1">
+          <p className="text-2xl font-bold text-[#0D9488] font-mono-tabular mt-1">
             {assets.filter((a) => a.status === 'assigned' || a.status === 'in_use').length}
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="mcc-card p-4">
           <span className="text-xs font-medium text-slate-500">
             {isAr ? 'تحت الصيانة' : 'Under Maintenance'}
           </span>
@@ -787,7 +811,7 @@ export function EquipmentAssetsView({
             {assets.filter((a) => a.status === 'under_maintenance').length}
           </p>
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
+        <div className="mcc-card p-4">
           <span className="text-xs font-medium text-slate-500">{isAr ? 'مستحق للصيانة' : 'Maint. Due'}</span>
           <p className="text-2xl font-bold text-red-600 font-mono-tabular mt-1">{dueAlerts.length}</p>
         </div>
@@ -807,7 +831,7 @@ export function EquipmentAssetsView({
           <button
             type="button"
             onClick={() => setTab('maintenance')}
-            className="font-bold text-[#0F3D5E] hover:underline"
+            className="font-bold text-[#0B243B] hover:underline"
           >
             {isAr ? 'عرض سجل الصيانة' : 'View Maintenance'}
           </button>
@@ -815,13 +839,13 @@ export function EquipmentAssetsView({
       )}
 
       {/* Sub-Tab Switch Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+      <div className="mcc-card p-3 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="inline-flex flex-wrap rounded-lg border border-[#DCE4EE] bg-[#F4F7FB] p-1">
           <button
             type="button"
             onClick={() => setTab('assets')}
             className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-              tab === 'assets' ? 'bg-[#0F3D5E] text-white' : 'text-slate-700 hover:bg-white'
+              tab === 'assets' ? 'bg-[#0B243B] text-white shadow-sm' : 'text-slate-700 hover:bg-white'
             }`}
           >
             <Stethoscope className="w-4 h-4" />
@@ -831,7 +855,7 @@ export function EquipmentAssetsView({
             type="button"
             onClick={() => setTab('maintenance')}
             className={`inline-flex items-center gap-2 px-4 py-2 min-h-[38px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-              tab === 'maintenance' ? 'bg-[#0F3D5E] text-white' : 'text-slate-700 hover:bg-white'
+              tab === 'maintenance' ? 'bg-[#0B243B] text-white shadow-sm' : 'text-slate-700 hover:bg-white'
             }`}
           >
             <Wrench className="w-4 h-4" />

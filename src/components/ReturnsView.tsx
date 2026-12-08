@@ -42,6 +42,7 @@ import { StatusBadge } from './ui/StatusBadge';
 import { DocumentDetailModal } from './ui/DocumentDetailModal';
 import type { TimelineStep } from './ui/DocumentTimeline';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { CommandPageHeader } from './ui/CommandPageHeader';
 
 interface ReturnsViewProps {
   lang: Language;
@@ -507,6 +508,28 @@ export function ReturnsView({
 
   return (
     <div className="space-y-4">
+      <CommandPageHeader
+        icon={RotateCcw}
+        title={isAr ? 'المرتجعات والفحص والاعتماد المخزني' : 'Department Returns & Quarantine'}
+        subtitle={
+          isAr
+            ? 'توثيق مرتجعات الأقسام وفحص الحالة الفنية لإعادة التخزين أو العزل في الحجر المخزني'
+            : 'Log returned supplies and inspect condition before restocking or quarantining'
+        }
+        stats={[
+          { label: isAr ? 'المرتجعات' : 'Returns', value: stockReturns.length.toLocaleString() },
+          {
+            label: isAr ? 'بانتظار الفحص' : 'Pending',
+            value: stockReturns.filter((r) => r.status === 'pending_inspection').length.toLocaleString(),
+            tone: 'amber',
+          },
+          {
+            label: isAr ? 'معاد للمخزون' : 'Restocked',
+            value: stockReturns.filter((r) => r.status === 'accepted').length.toLocaleString(),
+            tone: 'teal',
+          },
+        ]}
+      />
       <DataTable
         tableId="stock_returns"
         lang={lang}

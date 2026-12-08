@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BarChart3,
   Bell,
   Building,
-  Building2,
+  Calendar,
   ChevronDown,
   ClipboardCheck,
   ClipboardList,
+  Cpu,
   FileSpreadsheet,
   FileUp,
   Globe,
@@ -23,6 +24,7 @@ import {
   Settings,
   Stethoscope,
   Truck,
+  User as UserIcon,
   Users,
   Warehouse,
   X,
@@ -40,6 +42,7 @@ import {
 import { canAccessSection } from '../lib/permissions';
 import type { NavigationIntent, UnifiedNotification } from '../lib/erpUiLogic';
 import { NotificationPopover } from './ui/NotificationPopover';
+import { AastBrandMark } from './ui/AastBrandMark';
 
 interface AppShellProps {
   lang: Language;
@@ -111,6 +114,13 @@ const NAV_GROUPS: Array<{
   },
 ];
 
+function getTimeGreeting(date: Date, isAr: boolean): string {
+  const hour = date.getHours();
+  if (hour < 12) return isAr ? 'صباح الخير' : 'Good Morning';
+  if (hour < 18) return isAr ? 'مساء الخير' : 'Good Afternoon';
+  return isAr ? 'مساء الخير' : 'Good Evening';
+}
+
 export function AppShell({
   lang,
   onToggleLang,
@@ -138,9 +148,17 @@ export function AppShell({
   });
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [now, setNow] = useState<Date>(() => new Date());
 
   const isAr = lang === 'ar';
   const t = UI_TEXT[lang];
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(new Date());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     try {
@@ -166,49 +184,92 @@ export function AppShell({
     items: g.items.filter((item) => canAccessSection(userProfile.role, item.id)),
   })).filter((g) => g.items.length > 0);
 
+  const dateLine = useMemo(
+    () =>
+      new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }).format(now),
+    [now, isAr]
+  );
+
+  const weekdayLine = useMemo(
+    () =>
+      new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-US', {
+        weekday: 'long',
+      }).format(now),
+    [now, isAr]
+  );
+
+  const clockLine = useMemo(
+    () =>
+      new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }).format(now),
+    [now, isAr]
+  );
+
+  const greeting = getTimeGreeting(now, isAr);
+
   const renderSidebarContent = (isCompact: boolean) => (
-    <div className="flex flex-col h-full bg-white border-e border-slate-200 select-none">
-      {/* Brand Area */}
-      <div className="h-16 px-3.5 flex items-center justify-between border-b border-slate-200 shrink-0">
-        <div className={`flex items-center gap-2.5 min-w-0 ${isCompact ? 'justify-center w-full' : ''}`}>
+    <div className="flex flex-col h-full bg-[#051628]/95 text-slate-200 border-e border-white/10 select-none">
+      {/* Centered Architectural Brand Header Matching Reference */}
+      <div className="px-3.5 py-4 flex items-center justify-between border-b border-white/10 shrink-0">
+        <div
+          className={`flex flex-col items-center justify-center min-w-0 ${
+            isCompact ? 'w-full' : 'flex-1'
+          }`}
+        >
           {hospitalLogoDataUrl ? (
-            <img
-              src={hospitalLogoDataUrl}
-              alt={isAr ? 'شعار مستشفى الأكاديمية' : 'AAST Hospital Logo'}
-              referrerPolicy="no-referrer"
-              className="w-9 h-9 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0"
-            />
+            <div className="flex items-center gap-2">
+              <img
+                src={hospitalLogoDataUrl}
+                alt={isAr ? 'شعار مستشفى الأكاديمية' : 'AAST Hospital Logo'}
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-lg object-contain border border-white/20 bg-white p-0.5 shrink-0"
+              />
+              {!isCompact && (
+                <div className="text-start min-w-0">
+                  <p className="text-sm font-extrabold text-white tracking-tight truncate">
+                    AAST
+                  </p>
+                  <p className="text-[11px] text-slate-300 truncate">
+                    {isAr ? 'مخازن المستشفى' : 'Hospital Inventory'}
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : isCompact ? (
+            <span className="text-sm font-extrabold tracking-wider text-[#22D3EE]">
+              AAST
+            </span>
           ) : (
-            <div className="w-9 h-9 rounded-lg bg-[#0F3D5E] text-white flex items-center justify-center shrink-0">
-              <Building2 className="w-5 h-5" />
-            </div>
-          )}
-          {!isCompact && (
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 truncate">
-                {isAr ? 'مخازن مستشفى الأكاديمية' : 'AAST Hospital ERP'}
-              </p>
-              <p className="text-[11px] text-slate-500 truncate">{t.centralWarehouse}</p>
-            </div>
+            <AastBrandMark
+              size="sm"
+              subtitle={isAr ? 'مخازن المستشفى' : 'Hospital Inventory'}
+            />
           )}
         </div>
 
         <button
           type="button"
           onClick={() => setSidebarOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+          className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:bg-white/10 shrink-0"
           aria-label={t.close}
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Grouped Navigation */}
-      <nav className="flex-1 overflow-y-auto p-2.5 space-y-4" aria-label="Main Navigation">
+      {/* Primary Sidebar Navigation with Cyan-Sky Gradient Active Pill */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-3" aria-label="Main Navigation">
         {visibleGroups.map((group) => (
           <div key={group.groupId} className="space-y-1">
             {!isCompact && (
-              <p className="px-2.5 text-[11px] font-bold text-slate-400 truncate">
+              <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400/70 truncate">
                 {NAV_GROUP_LABELS[group.groupId][lang]}
               </p>
             )}
@@ -221,26 +282,33 @@ export function AppShell({
                   key={item.id}
                   type="button"
                   title={isCompact ? label : undefined}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => {
                     onSelectSection(item.id);
                     setSidebarOpen(false);
                   }}
                   className={`w-full flex items-center ${
                     isCompact ? 'justify-center px-2' : 'justify-between px-3'
-                  } gap-2 py-2.5 min-h-[40px] rounded-lg text-sm font-medium transition-colors ${
+                  } gap-2.5 py-2 min-h-[38px] rounded-lg text-[13px] font-medium transition-all ${
                     isActive
-                      ? 'bg-[#0F3D5E] text-white'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'mcc-sidebar-active text-white font-semibold'
+                      : 'text-slate-300/90 hover:bg-white/8 hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-white' : 'text-slate-400'
+                      }`}
+                    />
                     {!isCompact && <span className="truncate">{label}</span>}
                   </span>
                   {!isCompact && item.id === 'notifications' && notificationCount > 0 && (
                     <span
-                      className={`text-xs font-mono-tabular px-1.5 py-0.5 rounded font-bold ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                      className={`text-[11px] font-mono-tabular px-1.5 py-0.5 rounded-full font-bold ${
+                        isActive
+                          ? 'bg-white/25 text-white'
+                          : 'bg-red-500/20 text-red-300'
                       }`}
                     >
                       {notificationCount}
@@ -253,48 +321,60 @@ export function AppShell({
         ))}
       </nav>
 
-      {/* Collapse Toggle + Compact Account Footer */}
-      <div className="p-2.5 border-t border-slate-200 bg-slate-50/70 space-y-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => setCollapsed((p) => !p)}
-          className="hidden lg:flex w-full items-center justify-center gap-2 px-2.5 py-2 min-h-[38px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-          aria-label={collapsed ? t.expandSidebar : t.collapseSidebar}
-        >
-          {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-          {!isCompact && <span>{collapsed ? t.expandSidebar : t.collapseSidebar}</span>}
-        </button>
+      {/* Bottom Medical Command Center v1.0.0 Badge + Rail Controls */}
+      <div className="p-2.5 border-t border-white/10 bg-[#041220] space-y-2 shrink-0">
+        {!isCompact && (
+          <div className="rounded-xl bg-[#092038] border border-[#38BDF8]/15 px-3 py-2.5 flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-[#0D2E4E] text-[#22D3EE] flex items-center justify-center shrink-0">
+              <Cpu className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <p className="text-[11px] font-bold text-white truncate">
+                {isAr ? 'مركز القيادة الطبية' : 'Medical Command'}
+              </p>
+              <p className="text-[10px] text-slate-400 font-mono-tabular truncate">
+                {isAr ? 'الإصدار v1.0.0' : 'Center v1.0.0'}
+              </p>
+            </div>
+          </div>
+        )}
 
-        {!isCompact ? (
+        <div className={`flex items-center gap-1.5 ${isCompact ? 'flex-col' : ''}`}>
           <button
             type="button"
-            onClick={onSignOut}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 min-h-[40px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-colors"
+            onClick={() => setCollapsed((p) => !p)}
+            className="hidden lg:flex flex-1 items-center justify-center gap-1.5 px-2.5 py-2 min-h-[36px] rounded-lg border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+            aria-label={collapsed ? t.expandSidebar : t.collapseSidebar}
+            title={collapsed ? t.expandSidebar : t.collapseSidebar}
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>{t.signOut}</span>
+            {collapsed ? (
+              <PanelLeftOpen className="w-3.5 h-3.5 rtl:rotate-180" />
+            ) : (
+              <PanelLeftClose className="w-3.5 h-3.5 rtl:rotate-180" />
+            )}
+            {!isCompact && <span>{collapsed ? t.expandSidebar : t.collapseSidebar}</span>}
           </button>
-        ) : (
+
           <button
             type="button"
             onClick={onSignOut}
             title={t.signOut}
             aria-label={t.signOut}
-            className="w-full flex items-center justify-center p-2 min-h-[40px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-red-50 hover:text-red-700"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-h-[36px] rounded-lg border border-white/10 bg-white/5 text-[11px] font-semibold text-slate-300 hover:bg-red-500/20 hover:text-red-200 hover:border-red-400/30 transition-colors"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
           </button>
-        )}
+        </div>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex">
-      {/* Desktop Collapsible Sidebar */}
+    <div className="min-h-screen mcc-midnight-canvas text-white flex overflow-x-clip">
+      {/* Desktop Collapsible Command Rail */}
       <aside
         className={`hidden lg:block shrink-0 sticky top-0 h-screen transition-[width] duration-200 no-print ${
-          collapsed ? 'w-[72px]' : 'w-[272px]'
+          collapsed ? 'w-[72px]' : 'w-[248px]'
         }`}
       >
         {renderSidebarContent(collapsed)}
@@ -303,54 +383,82 @@ export function AppShell({
       {/* Mobile / Tablet Drawer */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex no-print">
-          <div className="fixed inset-0 bg-slate-900/40" onClick={() => setSidebarOpen(false)} />
-          <aside className="relative z-50 w-[272px] max-w-[85vw] h-full">
+          <div
+            className="fixed inset-0 bg-[#030D18]/75 backdrop-blur-xs"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <aside className="relative z-50 w-[256px] max-w-[85vw] h-full shadow-2xl">
             {renderSidebarContent(false)}
           </aside>
         </div>
       )}
 
-      {/* Main Content Area */}
+      {/* Main Content Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
-          {/* Breadcrumb + Mobile Menu */}
+        {/* Reference Top Command Bar */}
+        <header className="h-16 bg-[#06182B]/92 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30 no-print">
+          {/* Start: Hamburger + User Greeting + Role */}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center justify-center"
-              aria-label="Open navigation menu"
+              className="lg:hidden p-2 min-h-[40px] min-w-[40px] rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10 flex items-center justify-center shrink-0"
+              aria-label={isAr ? 'فتح القائمة الجانبية' : 'Open navigation menu'}
             >
               <Menu className="w-5 h-5" />
             </button>
+
+            <div className="hidden sm:flex w-9 h-9 rounded-full border border-white/20 bg-white/5 text-slate-200 items-center justify-center shrink-0">
+              <UserIcon className="w-4 h-4 text-[#38BDF8]" />
+            </div>
+
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
-                <span className="truncate">{t.centralWarehouse}</span>
-                <span aria-hidden="true">/</span>
-                <span className="truncate font-semibold text-[#1E56A0]">
-                  {NAV_LABELS[activeSection][lang]}
-                </span>
-              </div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                {NAV_LABELS[activeSection][lang]}
-              </h1>
+              <p className="text-sm sm:text-[15px] font-bold text-white truncate leading-tight">
+                {greeting}, {displayName}
+              </p>
+              <p className="text-[11px] text-slate-300/80 truncate leading-tight mt-0.5">
+                {ROLE_LABELS[userProfile.role][lang]}
+                {activeSection !== 'dashboard'
+                  ? ` · ${NAV_LABELS[activeSection][lang]}`
+                  : ''}
+              </p>
             </div>
           </div>
 
-          {/* Global Search + Utilities + User Menu */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Center: Calendar + Date & Weekday */}
+          <div className="hidden md:flex items-center gap-2.5 text-start shrink-0">
+            <Calendar className="w-4 h-4 text-[#38BDF8] shrink-0" />
+            <div className="leading-tight">
+              <p className="text-xs font-semibold text-white font-mono-tabular">
+                {dateLine}
+              </p>
+              <p className="text-[11px] text-slate-400">{weekdayLine}</p>
+            </div>
+          </div>
+
+          {/* End: System Online + Clock Capsule | Search | Bell | Lang | Avatar */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <div className="hidden xl:inline-flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[#092138] border border-white/12">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#34D399]">
+                <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                <span>{isAr ? 'النظام متصل' : 'System Online'}</span>
+              </span>
+              <span className="h-3.5 w-px bg-white/15" aria-hidden="true" />
+              <span className="text-xs font-mono-tabular font-semibold text-white">
+                {clockLine}
+              </span>
+            </div>
+
             {onOpenSearch && (
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="inline-flex items-center gap-2 px-3 py-2 min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 hover:bg-white text-xs text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 min-h-[38px] rounded-full border border-white/12 bg-white/5 hover:bg-white/12 text-xs text-slate-200 transition-colors whitespace-nowrap"
                 aria-label={t.globalSearchPlaceholder}
+                title={`${t.globalSearchPlaceholder} (${t.searchShortcut})`}
               >
-                <Search className="w-4 h-4 text-[#1E56A0] shrink-0" />
-                <span className="hidden md:inline max-w-[190px] truncate">
-                  {t.globalSearchPlaceholder}
-                </span>
-                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono-tabular bg-white border border-slate-200 rounded text-slate-500">
+                <Search className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                <kbd className="hidden 2xl:inline-block px-1.5 py-0.5 text-[10px] font-mono-tabular bg-white/10 rounded text-slate-300">
                   {t.searchShortcut}
                 </kbd>
               </button>
@@ -366,12 +474,12 @@ export function AppShell({
                   onSelectSection('notifications');
                 }
               }}
-              className="relative p-2 min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors flex items-center justify-center"
+              className="relative w-9 h-9 rounded-full border border-white/12 bg-white/5 hover:bg-white/12 text-slate-200 transition-colors flex items-center justify-center shrink-0"
               aria-label={NAV_LABELS.notifications[lang]}
             >
               <Bell className="w-4 h-4" />
               {notificationCount > 0 && (
-                <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+                <span className="absolute -top-1 -end-1 min-w-[17px] h-[17px] px-1 rounded-full bg-red-600 text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center shadow-sm">
                   {notificationCount}
                 </span>
               )}
@@ -380,13 +488,14 @@ export function AppShell({
             <button
               type="button"
               onClick={onToggleLang}
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-full border border-white/12 bg-white/5 hover:bg-white/12 text-xs font-semibold text-slate-100 transition-colors whitespace-nowrap shrink-0"
+              aria-label={isAr ? 'Switch to English' : 'التبديل للعربية'}
             >
-              <Globe className="w-4 h-4 text-[#0F3D5E]" />
-              <span>{isAr ? 'English' : 'العربية'}</span>
+              <Globe className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <span>{isAr ? 'EN' : 'عربي'}</span>
             </button>
 
-            {/* User Profile Popover */}
+            {/* User Profile Popover Trigger */}
             <div className="relative">
               <button
                 type="button"
@@ -394,39 +503,38 @@ export function AppShell({
                   setUserMenuOpen((p) => !p);
                   setNotifOpen(false);
                 }}
-                className="inline-flex items-center gap-2 px-2.5 py-1.5 min-h-[40px] rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors"
+                className="inline-flex items-center gap-1.5 ps-1 pe-2 py-1 min-h-[38px] rounded-full border border-white/15 bg-[#0B233B] hover:bg-[#102E4C] transition-colors"
                 aria-expanded={userMenuOpen}
+                aria-label={displayName}
               >
-                <div className="w-7 h-7 rounded-md bg-[#0F3D5E] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                  {initials || 'U'}
+                <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#0EA5E9] to-[#14B8A6] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                  {initials || 'A'}
                 </div>
-                <div className="hidden xl:block text-start min-w-0 max-w-[140px]">
-                  <p className="text-xs font-bold text-slate-900 truncate">{displayName}</p>
-                  <p className="text-[10px] text-slate-500 truncate">
-                    {ROLE_LABELS[userProfile.role][lang]}
-                  </p>
-                </div>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-300 shrink-0" />
               </button>
 
               {userMenuOpen && (
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setUserMenuOpen(false)}
-                >
+                <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)}>
                   <div
-                    className="absolute top-16 end-4 sm:end-6 w-72 bg-white rounded-xl border border-slate-200 shadow-xl p-4 space-y-3"
+                    className="absolute top-16 end-4 sm:end-6 w-72 bg-[#081C31] text-white rounded-xl border border-[#38BDF8]/25 shadow-2xl p-4 space-y-3"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="space-y-1 pb-3 border-b border-slate-200">
-                      <p className="text-sm font-bold text-slate-900">{displayName}</p>
-                      <p className="text-xs font-semibold text-[#1E56A0]">
+                    <div className="space-y-1 pb-3 border-b border-white/10">
+                      <p className="text-sm font-bold text-white">{displayName}</p>
+                      <p className="text-xs font-semibold text-[#22D3EE]">
                         {ROLE_LABELS[userProfile.role][lang]}
+                        {userProfile.departments
+                          ? ` · ${
+                              isAr
+                                ? userProfile.departments.name_ar
+                                : userProfile.departments.name_en
+                            }`
+                          : ''}
                       </p>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                      <p className="text-[11px] text-slate-300 leading-relaxed">
                         {ROLE_DESCRIPTIONS[userProfile.role][lang]}
                       </p>
-                      <p className="text-[11px] font-mono-tabular text-slate-500 pt-1">
+                      <p className="text-[11px] font-mono-tabular text-slate-400 pt-1">
                         {userProfile.email}
                       </p>
                     </div>
@@ -436,7 +544,7 @@ export function AppShell({
                         setUserMenuOpen(false);
                         onSignOut();
                       }}
-                      className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 min-h-[40px] rounded-lg border border-red-200 bg-red-50 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors"
+                      className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 min-h-[40px] rounded-lg border border-red-400/30 bg-red-500/15 text-xs font-bold text-red-200 hover:bg-red-500/25 transition-colors"
                     >
                       <LogOut className="w-4 h-4" />
                       <span>{t.signOut}</span>
@@ -448,7 +556,15 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">{children}</main>
+        <main className="flex-1 p-3.5 sm:p-5 max-w-[1440px] w-full mx-auto">
+          {activeSection === 'dashboard' ? (
+            children
+          ) : (
+            <div className="bg-[#F4F7FB] text-slate-900 rounded-2xl border border-white/15 p-4 sm:p-5 shadow-2xl">
+              {children}
+            </div>
+          )}
+        </main>
       </div>
 
       {onNavigateWithIntent && onMarkNotificationRead && onMarkAllNotificationsRead && (

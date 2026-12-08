@@ -6,17 +6,32 @@
     --font-en: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    --erp-navy: #0F3D5E;
-    --erp-navy-hover: #0B2D46;
-    --erp-royal: #1E56A0;
-    --erp-canvas: #F8FAFC;
-    --erp-surface: #FFFFFF;
-    --erp-surface-subtle: #F1F5F9;
-    --erp-border: #E2E8F0;
-    --erp-tint: #EFF6FF;
-    --erp-success: #0D9488;
-    --erp-warning: #D97706;
-    --erp-danger: #DC2626;
+    /* Medical Command Center Palette */
+    --mcc-midnight: #061829;
+    --mcc-midnight-elevated: #0b243b;
+    --mcc-navy: #0f3d5e;
+    --mcc-navy-hover: #0b2d46;
+    --mcc-blue: #1e56a0;
+    --mcc-teal: #0d9488;
+    --mcc-cyan: #0891b2;
+    --mcc-canvas: #f4f7fb;
+    --mcc-surface: #ffffff;
+    --mcc-surface-muted: #eef3f9;
+    --mcc-border: #dce4ee;
+    --mcc-border-strong: #c7d4e4;
+
+    /* Legacy alias parity */
+    --erp-navy: var(--mcc-navy);
+    --erp-navy-hover: var(--mcc-navy-hover);
+    --erp-royal: var(--mcc-blue);
+    --erp-canvas: var(--mcc-canvas);
+    --erp-surface: var(--mcc-surface);
+    --erp-surface-subtle: var(--mcc-surface-muted);
+    --erp-border: var(--mcc-border);
+    --erp-tint: #eff6ff;
+    --erp-success: var(--mcc-teal);
+    --erp-warning: #d97706;
+    --erp-danger: #dc2626;
   }
 
   html[dir="rtl"] body {
@@ -28,8 +43,8 @@
   }
 
   body {
-    background-color: var(--erp-canvas);
-    color: #0F172A;
+    background-color: var(--mcc-canvas);
+    color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -41,7 +56,7 @@
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid #1E56A0;
+    outline: 2px solid #0891b2;
     outline-offset: 2px;
   }
 
@@ -54,24 +69,162 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Subtle institutional scrollbars */
+  /* Subtle clinical scrollbars */
   ::-webkit-scrollbar {
     width: 7px;
     height: 7px;
   }
 
   ::-webkit-scrollbar-track {
-    background: #F1F5F9;
+    background: #eef3f9;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #CBD5E1;
+    background: #c5d2e2;
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #94A3B8;
+    background: #94a8c0;
   }
+}
+
+/* Medical Command Center Cinematic Login Atmosphere (GPU-composited only) */
+@keyframes mcc-beam-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(2.5%, -2%, 0) scale(1.06);
+    opacity: 0.68;
+  }
+}
+
+@keyframes mcc-beam-counter {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(-2.5%, 2%, 0) scale(1.08);
+    opacity: 0.58;
+  }
+}
+
+@keyframes mcc-ekg-sweep {
+  0% {
+    stroke-dashoffset: 640;
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.35;
+  }
+}
+
+.mcc-login-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 197, 238, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 197, 238, 0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.mcc-animate-beam-a {
+  animation: mcc-beam-drift 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.mcc-animate-beam-b {
+  animation: mcc-beam-counter 22s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.mcc-animate-ekg {
+  stroke-dasharray: 640;
+  animation: mcc-ekg-sweep 9s linear infinite;
+}
+
+.mcc-static-motion .mcc-animate-beam-a,
+.mcc-static-motion .mcc-animate-beam-b,
+.mcc-static-motion .mcc-animate-ekg {
+  animation: none !important;
+}
+
+/* Command Surface Helpers */
+.mcc-card {
+  background-color: var(--mcc-surface);
+  border: 1px solid var(--mcc-border);
+  border-radius: 0.875rem;
+  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
+}
+
+.mcc-midnight-canvas {
+  background:
+    radial-gradient(ellipse 75% 45% at 72% 8%, rgba(14, 165, 233, 0.14), transparent 62%),
+    radial-gradient(ellipse 55% 40% at 15% 92%, rgba(20, 184, 166, 0.11), transparent 60%),
+    linear-gradient(160deg, #04111f 0%, #06182b 48%, #071e35 100%);
+}
+
+.mcc-glass-card {
+  background: linear-gradient(180deg, rgba(11, 32, 56, 0.88) 0%, rgba(8, 25, 44, 0.92) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.18);
+  border-radius: 0.875rem;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 12px 32px -18px rgba(2, 8, 20, 0.78);
+  backdrop-filter: blur(14px);
+}
+
+.mcc-glass-tile {
+  background: linear-gradient(180deg, rgba(16, 43, 72, 0.78) 0%, rgba(10, 30, 52, 0.86) 100%);
+  border: 1px solid rgba(148, 197, 238, 0.14);
+  border-radius: 0.75rem;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.mcc-glass-input {
+  background-color: rgba(21, 46, 73, 0.72);
+  border: 1px solid rgba(148, 197, 238, 0.22);
+  color: #ffffff;
+}
+
+.mcc-glass-input::placeholder {
+  color: rgba(148, 163, 184, 0.75);
+}
+
+.mcc-glass-input:focus {
+  border-color: #22d3ee;
+  background-color: rgba(21, 46, 73, 0.92);
+  outline: none;
+}
+
+.mcc-sidebar-active {
+  background: linear-gradient(90deg, #0284c7 0%, #0ea5e9 52%, #2dd4bf 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 20px -6px rgba(14, 165, 233, 0.55);
+}
+
+.mcc-cyan-cta {
+  background: linear-gradient(90deg, #22d3ee 0%, #14b8a6 100%);
+  color: #041426;
+  box-shadow: 0 8px 24px -6px rgba(20, 184, 166, 0.52);
+}
+
+.mcc-cyan-cta:hover {
+  background: linear-gradient(90deg, #38bdf8 0%, #0d9488 100%);
+}
+
+.mcc-command-bar {
+  background: linear-gradient(135deg, #061829 0%, #0b2944 62%, #0f3d5e 100%);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: 0.875rem;
+  box-shadow: 0 14px 32px -18px rgba(2, 10, 22, 0.72);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -76,13 +76,13 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print"
+      className="fixed inset-0 z-50 bg-[#061829]/60 backdrop-blur-[2px] flex items-center justify-center p-4 no-print"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+      <div className="bg-white rounded-2xl border border-[#DCE4EE] shadow-2xl w-full max-w-md overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#DCE4EE] bg-[#F8FAFD] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${iconBoxClass}`}>
               <Icon className="w-4 h-4" />

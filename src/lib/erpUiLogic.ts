@@ -1,5 +1,6 @@
 import type {
   Asset,
+  AuditLog,
   Department,
   InventoryBalance,
   InventoryBatch,
@@ -13,9 +14,13 @@ import type {
   StockReceipt,
   StockReturn,
   Supplier,
+  UserProfile,
+  UserRole,
+  Warehouse,
 } from '../types/erp';
 import { classifyMaintenanceDue, getExpiryStatus, sortBatchesFEFO } from './inventoryRules';
-import type { Language } from './i18n';
+import { MOVEMENT_TYPE_LABELS, type Language } from './i18n';
+import { canAccessSection, hasPermission } from './permissions';
 
 export interface NavigationIntent {
   section: NavSectionId;
@@ -820,3 +825,483 @@ export function sortAndPaginateRows<T>(params: {
   const pagedRows = sortedRows.slice(start, start + safeSize);
   return { sortedRows, pagedRows, totalPages, safePage };
 }
+
+export interface WarehouseDistributionRow {
+  warehouseId: string;
+  warehouseCode: string;
+  nameAr: string;
+  nameEn: string;
+  isCentral: boolean;
+  status: Warehouse['status'];
+  itemCount: number;
+  totalAvailable: number;
+  totalReserved: number;
+  totalQuantity: number;
+}
+
+export function buildWarehouseDistribution(
+  warehouses: Warehouse[],
+  balances: InventoryBalance[],
+  items: Item[] = []
+): WarehouseDistributionRow[] {
+  const activeItemIds = new Set(
+    items.filter((it) => it.status === 'active').map((it) => it.id)
+  );
+  const hasItemList = items.length > 0;
+
+  const agg = new Map<
+    string,
+    { itemIds: Set<string>; available: number; reserved: number }
+  >();
+
+  for (const b of balances) {
+    const avail = Number(b.available_quantity) || 0;
+    const res = Number(b.reserved_quantity) || 0;
+    const entry = agg.get(b.warehouse_id) ?? {
+      itemIds: new Set<string>(),
+      available: 0,
+      reserved: 0,
+    };
+    if ((avail > 0 || res > 0) && (!hasItemList || activeItemIds.has(b.item_id))) {
+      entry.itemIds.add(b.item_id);
+    }
+    entry.available += avail;
+    entry.reserved += res;
+    agg.set(b.warehouse_id, entry);
+  }
+
+  return warehouses
+    .map((wh) => {
+      const stats = agg.get(wh.id);
+      const totalAvailable = Number((stats?.available ?? 0).toFixed(3));
+      const totalReserved = Number((stats?.reserved ?? 0).toFixed(3));
+      return {
+        warehouseId: wh.id,
+        warehouseCode: wh.warehouse_code,
+        nameAr: wh.name_ar,
+        nameEn: wh.name_en,
+        isCentral: Boolean(wh.is_central),
+        status: wh.status,
+        itemCount: stats?.itemIds.size ?? 0,
+        totalAvailable,
+        totalReserved,
+        totalQuantity: Number((totalAvailable + totalReserved).toFixed(3)),
+      };
+    })
+    .sort((a, b) => b.totalQuantity - a.totalQuantity || Number(b.isCentral) - Number(a.isCentral));
+}
+
+export interface ConsumptionTrendPoint {
+  dateKey: string;
+  label: string;
+  consumedUnits: number;
+  receivedUnits: number;
+  outwardEvents: number;
+}
+
+export function buildConsumptionTrendSeries(
+  movements: StockMovement[],
+  periodDays: number = 7,
+  referenceDate: Date = new Date()
+): ConsumptionTrendPoint[] {
+  const bucketCount = periodDays <= 7 ? 7 : periodDays <= 30 ? 10 : 12;
+  const daysPerBucket = Math.max(1, Math.ceil(periodDays / bucketCount));
+
+  const endDay = new Date(referenceDate.toISOString().slice(0, 10) + 'T00:00:00Z');
+  const startMs = endDay.getTime() - (periodDays - 1) * 86400000;
+
+  const points: ConsumptionTrendPoint[] = [];
+  for (let i = 0; i < bucketCount; i++) {
+    const bStart = new Date(startMs + i * daysPerBucket * 86400000);
+    const key = bStart.toISOString().slice(0, 10);
+    points.push({
+      dateKey: key,
+      label: key.slice(5),
+      consumedUnits: 0,
+      receivedUnits: 0,
+      outwardEvents: 0,
+    });
+  }
+
+  for (const m of movements) {
+    const mDate = new Date((m.created_at || '').slice(0, 10) + 'T00:00:00Z');
+    if (Number.isNaN(mDate.getTime())) continue;
+    const diffDays = Math.floor((mDate.getTime() - startMs) / 86400000);
+    if (diffDays < 0 || diffDays >= periodDays) continue;
+    const idx = Math.min(bucketCount - 1, Math.floor(diffDays / daysPerBucket));
+    const qty = Math.abs(Number(m.quantity_change) || 0);
+
+    if (
+      m.movement_type === 'issue' ||
+      m.movement_type === 'direct_issue' ||
+      m.movement_type === 'damage' ||
+      m.movement_type === 'expiry'
+    ) {
+      points[idx].consumedUnits = Number((points[idx].consumedUnits + qty).toFixed(3));
+      points[idx].outwardEvents += 1;
+    } else if (m.movement_type === 'receiving' || m.movement_type === 'return_in') {
+      points[idx].receivedUnits = Number((points[idx].receivedUnits + qty).toFixed(3));
+    }
+  }
+
+  return points;
+}
+
+export interface DelayedIssueRequestAlert {
+  request: IssueRequest;
+  daysOpen: number;
+}
+
+export function detectDelayedIssueRequests(
+  issueRequests: IssueRequest[],
+  referenceDate: Date = new Date(),
+  thresholdDays: number = 3
+): DelayedIssueRequestAlert[] {
+  const refDayMs = new Date(referenceDate.toISOString().slice(0, 10) + 'T00:00:00Z').getTime();
+  const delayed: DelayedIssueRequestAlert[] = [];
+
+  for (const req of issueRequests) {
+    if (
+      req.status !== 'open' &&
+      req.status !== 'approved' &&
+      req.status !== 'partially_issued'
+    ) {
+      continue;
+    }
+    const rawDate = (req.request_date || req.created_at || '').slice(0, 10);
+    const reqMs = new Date(rawDate + 'T00:00:00Z').getTime();
+    if (Number.isNaN(reqMs)) continue;
+    const daysOpen = Math.floor((refDayMs - reqMs) / 86400000);
+    if (daysOpen >= thresholdDays) {
+      delayed.push({ request: req, daysOpen });
+    }
+  }
+
+  return delayed.sort((a, b) => b.daysOpen - a.daysOpen);
+}
+
+export interface RecentActivityItem {
+  id: string;
+  source: 'audit' | 'movement';
+  timestamp: string;
+  actorName: string;
+  operationAr: string;
+  operationEn: string;
+  subjectAr: string;
+  subjectEn: string;
+  warehouseAr: string;
+  warehouseEn: string;
+  documentNumber: string;
+  quantityChange?: number;
+  intent: Omit<NavigationIntent, 'nonce'>;
+}
+
+const AUDIT_ACTION_LABELS: Record<string, { ar: string; en: string; section: NavSectionId }> = {
+  USER_LOGIN: { ar: 'تسجيل دخول', en: 'User Sign In', section: 'users' },
+  CREATE_USER: { ar: 'إنشاء مستخدم', en: 'Create User', section: 'users' },
+  UPDATE_USER: { ar: 'تحديث مستخدم', en: 'Update User', section: 'users' },
+  CREATE_ITEM: { ar: 'إضافة صنف', en: 'Create Item', section: 'items' },
+  UPDATE_ITEM: { ar: 'تعديل صنف', en: 'Update Item', section: 'items' },
+  CREATE_RECEIPT: { ar: 'إنشاء إذن استلام', en: 'Create Receipt', section: 'receiving' },
+  SUBMIT_RECEIPT: { ar: 'إرسال استلام للاعتماد', en: 'Submit Receipt', section: 'receiving' },
+  APPROVE_RECEIPT: { ar: 'اعتماد إذن استلام', en: 'Approve Receipt', section: 'receiving' },
+  POST_RECEIPT: { ar: 'ترحيل إذن استلام', en: 'Post Receipt', section: 'receiving' },
+  REVERSE_RECEIPT: { ar: 'عكس إذن استلام', en: 'Reverse Receipt', section: 'receiving' },
+  CREATE_ISSUE_REQUEST: { ar: 'إنشاء طلب صرف', en: 'Create Issue Request', section: 'issue_requests' },
+  CREATE_ISSUE: { ar: 'إذن صرف مخزني', en: 'Stock Issue', section: 'direct_issue' },
+  POST_ISSUE: { ar: 'ترحيل إذن صرف', en: 'Post Stock Issue', section: 'direct_issue' },
+  CREATE_RETURN: { ar: 'تسجيل مرتجع', en: 'Record Return', section: 'returns' },
+  INSPECT_RETURN: { ar: 'فحص مرتجع', en: 'Inspect Return', section: 'returns' },
+  CREATE_COUNT: { ar: 'بدء محضر جرد', en: 'Start Stock Count', section: 'stock_count' },
+  APPROVE_COUNT: { ar: 'اعتماد محضر جرد', en: 'Approve Stock Count', section: 'stock_count' },
+  CREATE_ADJUSTMENT: { ar: 'تسوية مخزنية', en: 'Stock Adjustment', section: 'stock_count' },
+  APPROVE_ADJUSTMENT: { ar: 'اعتماد تسوية مخزنية', en: 'Approve Adjustment', section: 'stock_count' },
+};
+
+function resolveAuditIntent(log: AuditLog): Omit<NavigationIntent, 'nonce'> {
+  const docType = (log.document_type || '').toLowerCase();
+  if (docType.includes('receipt')) {
+    return { section: 'receiving', entityType: 'receipt', entityId: log.document_id || undefined };
+  }
+  if (docType.includes('issue_request')) {
+    return { section: 'issue_requests', entityType: 'issue_request', entityId: log.document_id || undefined };
+  }
+  if (docType.includes('issue')) {
+    return { section: 'direct_issue', entityType: 'stock_issue', entityId: log.document_id || undefined };
+  }
+  if (docType.includes('return')) {
+    return { section: 'returns', entityType: 'return', entityId: log.document_id || undefined };
+  }
+  if (docType.includes('count')) {
+    return { section: 'stock_count', entityType: 'count', entityId: log.document_id || undefined, subTab: 'counts' };
+  }
+  if (docType.includes('adjustment')) {
+    return { section: 'stock_count', entityType: 'adjustment', entityId: log.document_id || undefined, subTab: 'adjustments' };
+  }
+  if (docType.includes('item')) {
+    return { section: 'items', entityType: 'item', entityId: log.document_id || undefined };
+  }
+  if (docType.includes('asset') || docType.includes('maintenance')) {
+    return { section: 'equipment', entityType: 'asset', entityId: log.document_id || undefined };
+  }
+  const meta = AUDIT_ACTION_LABELS[log.action];
+  return { section: meta?.section ?? 'dashboard' };
+}
+
+export function buildRecentActivityFeed(params: {
+  auditLogs: AuditLog[];
+  movements: StockMovement[];
+  userProfiles?: UserProfile[];
+  warehouses?: Warehouse[];
+  items?: Item[];
+  limitCount?: number;
+}): RecentActivityItem[] {
+  const {
+    auditLogs,
+    movements,
+    userProfiles = [],
+    warehouses = [],
+    items = [],
+    limitCount = 40,
+  } = params;
+
+  const userMap = new Map(userProfiles.map((u) => [u.id, u]));
+  const whMap = new Map(warehouses.map((w) => [w.id, w]));
+  const itemMap = new Map(items.map((it) => [it.id, it]));
+
+  const entries: RecentActivityItem[] = [];
+
+  for (const mov of movements.slice(0, limitCount)) {
+    const item = mov.items || itemMap.get(mov.item_id);
+    const wh = whMap.get(mov.warehouse_id);
+    const performer = mov.user_profiles || (mov.performed_by ? userMap.get(mov.performed_by) : undefined);
+    const actorName =
+      performer?.full_name_ar ||
+      performer?.full_name_en ||
+      performer?.email ||
+      '-';
+    const movLabel = MOVEMENT_TYPE_LABELS[mov.movement_type];
+
+    entries.push({
+      id: `mov:${mov.id}`,
+      source: 'movement',
+      timestamp: mov.created_at || '',
+      actorName,
+      operationAr: movLabel?.ar ?? mov.movement_type,
+      operationEn: movLabel?.en ?? mov.movement_type,
+      subjectAr: item ? `${item.item_code} · ${item.name_ar}` : mov.item_id,
+      subjectEn: item ? `${item.item_code} · ${item.name_en}` : mov.item_id,
+      warehouseAr: wh?.name_ar ?? '-',
+      warehouseEn: wh?.name_en ?? '-',
+      documentNumber: mov.reference_number || mov.movement_number,
+      quantityChange: Number(mov.quantity_change) || 0,
+      intent: { section: 'inventory', subTab: 'movements' },
+    });
+  }
+
+  for (const log of auditLogs.slice(0, limitCount)) {
+    if (log.action === 'USER_LOGIN') continue;
+    const label = AUDIT_ACTION_LABELS[log.action];
+    entries.push({
+      id: `aud:${log.id}`,
+      source: 'audit',
+      timestamp: log.created_at || '',
+      actorName: log.user_name || log.user_email || '-',
+      operationAr: label?.ar ?? log.action,
+      operationEn: label?.en ?? log.action,
+      subjectAr: log.details || log.document_type || '-',
+      subjectEn: log.details || log.document_type || '-',
+      warehouseAr: '-',
+      warehouseEn: '-',
+      documentNumber: log.document_number || '-',
+      intent: resolveAuditIntent(log),
+    });
+  }
+
+  return entries
+    .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
+    .slice(0, limitCount);
+}
+
+export type DashboardQuickActionId =
+  | 'add_item'
+  | 'create_receipt'
+  | 'direct_issue'
+  | 'create_issue_request'
+  | 'add_supplier'
+  | 'view_inventory'
+  | 'stock_count'
+  | 'view_reports';
+
+export interface DashboardQuickAction {
+  id: DashboardQuickActionId;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+  descEn: string;
+  intent: Omit<NavigationIntent, 'nonce'>;
+}
+
+export function getDashboardQuickActions(role: UserRole | undefined | null): DashboardQuickAction[] {
+  if (!role) return [];
+  const actions: DashboardQuickAction[] = [];
+
+  if (hasPermission(role, 'manage_items') && canAccessSection(role, 'items')) {
+    actions.push({
+      id: 'add_item',
+      labelAr: 'إضافة صنف جديد',
+      labelEn: 'Add New Item',
+      descAr: 'تعريف صنف طبي أو مستهلك بالدليل',
+      descEn: 'Register catalog item & thresholds',
+      intent: { section: 'items' },
+    });
+  }
+
+  if (hasPermission(role, 'create_receipt') && canAccessSection(role, 'receiving')) {
+    actions.push({
+      id: 'create_receipt',
+      labelAr: 'تسجيل إذن استلام',
+      labelEn: 'Record Stock Receipt',
+      descAr: 'استلام وارد مورد وفحص التشغيلات',
+      descEn: 'Log supplier delivery & batches',
+      intent: { section: 'receiving' },
+    });
+  }
+
+  if (hasPermission(role, 'issue_stock') && canAccessSection(role, 'direct_issue')) {
+    actions.push({
+      id: 'direct_issue',
+      labelAr: 'إصدار إذن صرف',
+      labelEn: 'Record Stock Issue',
+      descAr: 'صرف مباشر للأقسام وفق FEFO',
+      descEn: 'Issue stock to wards via FEFO',
+      intent: { section: 'direct_issue' },
+    });
+  }
+
+  if (hasPermission(role, 'create_issue_request') && canAccessSection(role, 'issue_requests')) {
+    actions.push({
+      id: 'create_issue_request',
+      labelAr: 'إنشاء طلب صرف',
+      labelEn: 'Create Issue Request',
+      descAr: 'تقديم طلب احتياج للأقسام العلاجية',
+      descEn: 'Submit department requisition',
+      intent: { section: 'issue_requests' },
+    });
+  }
+
+  if (hasPermission(role, 'manage_suppliers') && canAccessSection(role, 'suppliers')) {
+    actions.push({
+      id: 'add_supplier',
+      labelAr: 'إدارة الموردين',
+      labelEn: 'Manage Suppliers',
+      descAr: 'إضافة وتحديث بيانات الموردين',
+      descEn: 'Register & update vendor profiles',
+      intent: { section: 'suppliers' },
+    });
+  }
+
+  if (hasPermission(role, 'view_inventory') && canAccessSection(role, 'inventory')) {
+    actions.push({
+      id: 'view_inventory',
+      labelAr: 'مراجعة المخزون والأرصدة',
+      labelEn: 'View Stock Balances',
+      descAr: 'استعراض أرصدة المخازن والتشغيلات',
+      descEn: 'Inspect warehouse balances & lots',
+      intent: { section: 'inventory', subTab: 'balances' },
+    });
+  }
+
+  if (
+    (hasPermission(role, 'manage_stock_count') || hasPermission(role, 'approve_stock_count')) &&
+    canAccessSection(role, 'stock_count')
+  ) {
+    actions.push({
+      id: 'stock_count',
+      labelAr: 'الجرد والتسويات',
+      labelEn: 'Stock Count & Adjustments',
+      descAr: 'بدء جرد فعلي أو اعتماد تسوية',
+      descEn: 'Run physical count or review variances',
+      intent: { section: 'stock_count', subTab: 'counts' },
+    });
+  }
+
+  if (hasPermission(role, 'view_reports') && canAccessSection(role, 'reports')) {
+    actions.push({
+      id: 'view_reports',
+      labelAr: 'التقارير الرسمية',
+      labelEn: 'Official Reports',
+      descAr: 'تصدير وطباعة تقارير المستشفى',
+      descEn: 'Export & print institutional reports',
+      intent: { section: 'reports' },
+    });
+  }
+
+  return actions;
+}
+
+export interface StockHealthBreakdown {
+  activeItemsCount: number;
+  healthyCount: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+  healthPercentage: number;
+  totalAvailableUnits: number;
+  totalReservedUnits: number;
+}
+
+export function computeStockHealthBreakdown(
+  items: Item[],
+  balances: InventoryBalance[]
+): StockHealthBreakdown {
+  const availMap = new Map<string, { avail: number; res: number }>();
+  for (const b of balances) {
+    const prev = availMap.get(b.item_id) ?? { avail: 0, res: 0 };
+    availMap.set(b.item_id, {
+      avail: prev.avail + Number(b.available_quantity || 0),
+      res: prev.res + Number(b.reserved_quantity || 0),
+    });
+  }
+
+  let activeItemsCount = 0;
+  let healthyCount = 0;
+  let lowStockCount = 0;
+  let outOfStockCount = 0;
+  let totalAvailableUnits = 0;
+  let totalReservedUnits = 0;
+
+  for (const item of items) {
+    if (item.status !== 'active') continue;
+    activeItemsCount += 1;
+    const bal = availMap.get(item.id) ?? { avail: 0, res: 0 };
+    totalAvailableUnits += bal.avail;
+    totalReservedUnits += bal.res;
+
+    if (bal.avail <= 0) {
+      outOfStockCount += 1;
+    } else if (
+      bal.avail < Number(item.min_stock_level) ||
+      (item.reorder_level > 0 && bal.avail <= Number(item.reorder_level))
+    ) {
+      lowStockCount += 1;
+    } else {
+      healthyCount += 1;
+    }
+  }
+
+  const healthPercentage =
+    activeItemsCount === 0
+      ? 100
+      : Math.round((healthyCount / activeItemsCount) * 100);
+
+  return {
+    activeItemsCount,
+    healthyCount,
+    lowStockCount,
+    outOfStockCount,
+    healthPercentage,
+    totalAvailableUnits: Number(totalAvailableUnits.toFixed(3)),
+    totalReservedUnits: Number(totalReservedUnits.toFixed(3)),
+  };
+}
+

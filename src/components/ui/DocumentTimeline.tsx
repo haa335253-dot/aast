@@ -10,7 +10,7 @@ export interface TimelineStep {
 
 export function DocumentTimeline({ steps }: { steps: TimelineStep[] }) {
   return (
-    <div className="bg-slate-50/80 rounded-xl border border-slate-200 p-4">
+    <div className="bg-[#F4F7FB] rounded-xl border border-[#DCE4EE] p-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {steps.map((step, idx) => {
           const isCompleted = step.state === 'completed';

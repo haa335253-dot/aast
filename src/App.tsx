@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   onAuthStateChanged,
   signOut,
@@ -63,57 +64,103 @@ import { AuthAndSetupView } from './components/AuthAndSetupView';
 import { AppShell } from './components/AppShell';
 import { GlobalSearchModal } from './components/ui/GlobalSearchModal';
 
-const DashboardView = lazy(() =>
-  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
-);
-const ItemsView = lazy(() =>
+import { DashboardView } from './components/DashboardView';
+
+function isDynamicImportError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed') ||
+    msg.includes('Loading chunk') ||
+    msg.includes('ChunkLoadError')
+  );
+}
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      try {
+        sessionStorage.removeItem('aast_chunk_reload_at');
+      } catch {
+        // ignore storage errors
+      }
+      return mod;
+    } catch (firstErr) {
+      if (!isDynamicImportError(firstErr)) throw firstErr;
+      await new Promise((r) => setTimeout(r, 250));
+      try {
+        const mod = await factory();
+        return mod;
+      } catch (secondErr) {
+        if (typeof window !== 'undefined' && isDynamicImportError(secondErr)) {
+          try {
+            const lastReload = Number(sessionStorage.getItem('aast_chunk_reload_at') || '0');
+            if (Date.now() - lastReload > 15000) {
+              sessionStorage.setItem('aast_chunk_reload_at', String(Date.now()));
+              window.location.reload();
+              return new Promise<{ default: T }>(() => {});
+            }
+          } catch {
+            // fall through to ErrorBoundary
+          }
+        }
+        throw secondErr;
+      }
+    }
+  });
+}
+
+const ItemsView = lazyWithRetry(() =>
   import('./components/ItemsView').then((m) => ({ default: m.ItemsView }))
 );
-const InventoryView = lazy(() =>
+const InventoryView = lazyWithRetry(() =>
   import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
 );
-const StockReceivingView = lazy(() =>
+const StockReceivingView = lazyWithRetry(() =>
   import('./components/StockReceivingView').then((m) => ({ default: m.StockReceivingView }))
 );
-const IssueRequestsView = lazy(() =>
+const IssueRequestsView = lazyWithRetry(() =>
   import('./components/IssueRequestsView').then((m) => ({ default: m.IssueRequestsView }))
 );
-const StockIssuingView = lazy(() =>
+const StockIssuingView = lazyWithRetry(() =>
   import('./components/StockIssuingView').then((m) => ({ default: m.StockIssuingView }))
 );
-const ReturnsView = lazy(() =>
+const ReturnsView = lazyWithRetry(() =>
   import('./components/ReturnsView').then((m) => ({ default: m.ReturnsView }))
 );
-const StockCountAndAdjustmentsView = lazy(() =>
+const StockCountAndAdjustmentsView = lazyWithRetry(() =>
   import('./components/StockCountAndAdjustmentsView').then((m) => ({
     default: m.StockCountAndAdjustmentsView,
   }))
 );
-const EquipmentAssetsView = lazy(() =>
+const EquipmentAssetsView = lazyWithRetry(() =>
   import('./components/EquipmentAssetsView').then((m) => ({ default: m.EquipmentAssetsView }))
 );
-const DepartmentsView = lazy(() =>
+const DepartmentsView = lazyWithRetry(() =>
   import('./components/DepartmentsView').then((m) => ({ default: m.DepartmentsView }))
 );
-const SuppliersView = lazy(() =>
+const SuppliersView = lazyWithRetry(() =>
   import('./components/SuppliersView').then((m) => ({ default: m.SuppliersView }))
 );
-const ReportsView = lazy(() =>
+const ReportsView = lazyWithRetry(() =>
   import('./components/ReportsView').then((m) => ({ default: m.ReportsView }))
 );
-const NotificationsView = lazy(() =>
+const NotificationsView = lazyWithRetry(() =>
   import('./components/NotificationsView').then((m) => ({ default: m.NotificationsView }))
 );
-const UsersAndAuditView = lazy(() =>
+const UsersAndAuditView = lazyWithRetry(() =>
   import('./components/UsersAndAuditView').then((m) => ({ default: m.UsersAndAuditView }))
 );
-const ExcelImportView = lazy(() =>
+const ExcelImportView = lazyWithRetry(() =>
   import('./components/ExcelImportView').then((m) => ({ default: m.ExcelImportView }))
 );
-const PdfImportView = lazy(() =>
+const PdfImportView = lazyWithRetry(() =>
   import('./components/PdfImportView').then((m) => ({ default: m.PdfImportView }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 
@@ -552,22 +599,24 @@ export default function App() {
 
   if (bootLoading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="w-8 h-8 border-2 border-[#0F3D5E] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm font-medium text-slate-600">
-            {lang === 'ar'
-              ? 'جاري تهيئة نظام مخازن مستشفى الأكاديمية...'
-              : 'Initializing AAST Hospital Inventory ERP...'}
-          </p>
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen bg-[#061829] flex items-center justify-center p-6">
+          <div className="text-center space-y-3">
+            <div className="w-9 h-9 border-2 border-[#38BDF8] border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-sm font-medium text-slate-200">
+              {lang === 'ar'
+                ? 'جاري تهيئة مركز قيادة مخازن مستشفى الأكاديمية...'
+                : 'Initializing AAST Hospital Supply Command Center...'}
+            </p>
+          </div>
         </div>
-      </div>
+      </MotionConfig>
     );
   }
 
   if (!firebaseReady || !userProfile) {
     return (
-      <>
+      <MotionConfig reducedMotion="user">
         <AuthAndSetupView
           lang={lang}
           onToggleLang={toggleLang}
@@ -582,7 +631,7 @@ export default function App() {
           toasts={toasts}
           onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
         />
-      </>
+      </MotionConfig>
     );
   }
 
@@ -591,7 +640,7 @@ export default function App() {
     : 'dashboard';
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <AppShell
         lang={lang}
         onToggleLang={toggleLang}
@@ -649,9 +698,18 @@ export default function App() {
             </div>
           }
         >
+        <AnimatePresence mode="wait">
+        <motion.div
+          key={resolvedSection}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+        >
         {resolvedSection === 'dashboard' && (
           <DashboardView
             lang={lang}
+            loading={retryingData || (!lastRefreshedAt && !dataError)}
             items={items}
             balances={balances}
             batches={batches}
@@ -661,6 +719,8 @@ export default function App() {
             inventoryCounts={inventoryCounts}
             stockAdjustments={stockAdjustments}
             assets={assets}
+            auditLogs={auditLogs}
+            userProfiles={users}
             userProfile={userProfile}
             warehouses={warehouses}
             departments={departments}
@@ -940,6 +1000,8 @@ export default function App() {
             onNotify={notify}
           />
         )}
+        </motion.div>
+        </AnimatePresence>
         </Suspense>
       </AppShell>
 
@@ -955,6 +1017,6 @@ export default function App() {
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
-    </>
+    </MotionConfig>
   );
 }

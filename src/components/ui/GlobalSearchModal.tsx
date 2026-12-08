@@ -134,18 +134,18 @@ export function GlobalSearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-start justify-center pt-[10vh] p-4 no-print"
+      className="fixed inset-0 z-50 bg-[#061829]/65 backdrop-blur-[2px] flex items-start justify-center pt-[10vh] p-4 no-print"
       role="dialog"
       aria-modal="true"
       aria-label={t.globalSearchPlaceholder}
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden"
+        className="bg-white rounded-2xl border border-[#DCE4EE] shadow-2xl w-full max-w-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-3">
-          <Search className="w-5 h-5 text-[#1E56A0] shrink-0" />
+        <div className="px-4 py-3 border-b border-[#DCE4EE] bg-[#F8FAFD] flex items-center gap-3">
+          <Search className="w-5 h-5 text-[#0891B2] shrink-0" />
           <input
             ref={inputRef}
             type="text"

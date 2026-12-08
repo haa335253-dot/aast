@@ -160,17 +160,17 @@ export function NotificationsView({
   return (
     <div className="space-y-4">
       {/* Header & Controls */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+      <div className="mcc-card p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#0F3D5E] flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#0B243B] text-[#38BDF8] flex items-center justify-center shrink-0">
               <Bell className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
                 {isAr ? 'مركز الإشعارات والتنبيهات التشغيلية' : 'Operational Alerts & Notifications Center'}
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 font-mono-tabular">
                 {isAr
                   ? `إجمالي التنبيهات النشطة: ${notifications.length} · غير مقروء: ${unreadCount}`
                   : `Active alerts: ${notifications.length} · Unread: ${unreadCount}`}
@@ -179,12 +179,12 @@ export function NotificationsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-2 px-3 py-2 min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
+            <label className="inline-flex items-center gap-2 px-3 py-2 min-h-[38px] rounded-lg border border-[#DCE4EE] bg-[#F4F7FB] text-xs font-semibold text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={unreadOnly}
                 onChange={(e) => setUnreadOnly(e.target.checked)}
-                className="rounded border-slate-300 text-[#0F3D5E]"
+                className="rounded border-slate-300 text-[#0B243B]"
               />
               <span>{isAr ? 'غير المقروء فقط' : 'Unread only'}</span>
             </label>
@@ -193,7 +193,7 @@ export function NotificationsView({
               <button
                 type="button"
                 onClick={onMarkAllRead}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0F3D5E] hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-lg border border-[#DCE4EE] bg-white text-xs font-semibold text-[#0B243B] hover:bg-[#F4F7FB]"
               >
                 <CheckCheck className="w-4 h-4" />
                 <span>{t.markAllRead}</span>
@@ -203,7 +203,7 @@ export function NotificationsView({
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+        <div className="flex flex-wrap gap-1.5 pt-3 border-t border-[#EEF3F9]">
           {tabs.map((tab) => {
             const active = category === tab.id;
             return (
@@ -213,14 +213,14 @@ export function NotificationsView({
                 onClick={() => setCategory(tab.id)}
                 className={`inline-flex items-center gap-2 px-3 py-2 min-h-[38px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-[#0F3D5E] text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    ? 'bg-[#0B243B] text-white'
+                    : 'bg-[#F4F7FB] text-slate-700 hover:bg-[#EEF3F9]'
                 }`}
               >
                 <span>{tab[lang]}</span>
                 <span
                   className={`font-mono-tabular px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                    active ? 'bg-white/20 text-white' : 'bg-white text-slate-700'
+                    active ? 'bg-white/15 text-[#38BDF8]' : 'bg-white text-slate-700 border border-[#DCE4EE]'
                   }`}
                 >
                   {countsByCategory[tab.id]}

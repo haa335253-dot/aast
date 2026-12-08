@@ -1,24 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildConsumptionTrendSeries,
   buildDepartmentConsumption,
   buildGlobalSearchResults,
   buildMovementTimeSeries,
+  buildRecentActivityFeed,
   buildUnifiedNotifications,
+  buildWarehouseDistribution,
   computeItemStockSummary,
+  computeStockHealthBreakdown,
+  detectDelayedIssueRequests,
   findDuplicateItem,
+  getDashboardQuickActions,
   sortAndPaginateRows,
   validateDirectIssueLines,
 } from './erpUiLogic';
+import { computeDashboardMetrics } from './inventoryRules';
 import type {
   Asset,
+  AuditLog,
   Department,
   InventoryBalance,
   InventoryBatch,
+  IssueRequest,
   Item,
   StockIssue,
   StockMovement,
   StockReceipt,
+  UserProfile,
+  Warehouse,
 } from '../types/erp';
 
 const sampleItem: Item = {
@@ -580,3 +591,381 @@ test('sortAndPaginateRows sorts deterministically and slices pages safely', () =
   );
   assert.equal(totalPages, 2);
 });
+
+test('computeDashboardMetrics counts warehouses, out-of-stock items, receipts, and issues accurately', () => {
+  const ref = new Date('2026-06-15T12:00:00Z');
+  const items: Item[] = [
+    sampleItem,
+    { ...sampleItem, id: 'it-2', item_code: 'MED-102', barcode: '622000102', name_en: 'Gloves' },
+    { ...sampleItem, id: 'it-3', item_code: 'MED-103', barcode: '622000103', status: 'inactive' },
+  ];
+  const warehouses: Warehouse[] = [
+    {
+      id: 'w-1',
+      warehouse_code: 'WH-CENTRAL',
+      name_ar: 'المخزن المركزي',
+      name_en: 'Central Warehouse',
+      location_description: 'Main',
+      is_central: true,
+      status: 'active',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: 'w-2',
+      warehouse_code: 'WH-ER',
+      name_ar: 'مخزن الطوارئ',
+      name_en: 'ER Sub-store',
+      location_description: 'ER',
+      is_central: false,
+      status: 'inactive',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+  ];
+  const balances: InventoryBalance[] = [
+    {
+      id: 'b-1',
+      warehouse_id: 'w-1',
+      item_id: 'it-1',
+      available_quantity: 50,
+      reserved_quantity: 5,
+      total_quantity: 55,
+      updated_at: '2026-06-15T00:00:00Z',
+    },
+  ];
+  const receipts: StockReceipt[] = [
+    {
+      id: 'r-1',
+      receipt_number: 'RCV-001',
+      receipt_date: '2026-06-14',
+      supplier_id: null,
+      warehouse_id: 'w-1',
+      reference_number: '',
+      received_by: 'u-1',
+      approved_by: 'u-2',
+      posted_by: 'u-1',
+      approved_at: null,
+      posted_at: null,
+      notes: '',
+      rejection_reason: '',
+      attachments: [],
+      status: 'posted',
+      created_by: 'u-1',
+      created_at: '2026-06-14T00:00:00Z',
+      updated_at: '2026-06-14T00:00:00Z',
+    },
+  ];
+  const stockIssues: StockIssue[] = [
+    {
+      id: 'iss-1',
+      issue_number: 'ISS-001',
+      issue_type: 'direct',
+      issue_date: '2026-06-14',
+      warehouse_id: 'w-1',
+      department_id: 'd-1',
+      issue_request_id: null,
+      requested_by: null,
+      issued_by: 'u-1',
+      approved_by: null,
+      delivered_by_name: 'Ahmed',
+      recipient_name: 'Mona',
+      recipient_signature: '',
+      reference_number: '',
+      notes: '',
+      status: 'posted',
+      posted_by: 'u-1',
+      posted_at: null,
+      created_by: 'u-1',
+      created_at: '2026-06-14T00:00:00Z',
+      updated_at: '2026-06-14T00:00:00Z',
+    },
+  ];
+
+  const metrics = computeDashboardMetrics({
+    items,
+    balances,
+    batches: [],
+    receipts,
+    movements: [],
+    warehouses,
+    stockIssues,
+    periodDays: 7,
+    referenceDate: ref,
+  });
+
+  assert.equal(metrics.activeItems, 2);
+  assert.equal(metrics.outOfStockCount, 1); // it-2 has 0 available (it-3 is inactive)
+  assert.equal(metrics.totalWarehousesCount, 2);
+  assert.equal(metrics.activeWarehousesCount, 1);
+  assert.equal(metrics.receiptsCount, 1);
+  assert.equal(metrics.postedReceiptsCount, 1);
+  assert.equal(metrics.issuesCount, 1);
+  assert.equal(metrics.postedIssuesCount, 1);
+});
+
+test('buildWarehouseDistribution aggregates item counts and balances per warehouse', () => {
+  const warehouses: Warehouse[] = [
+    {
+      id: 'w-1',
+      warehouse_code: 'WH-1',
+      name_ar: 'الرئيسي',
+      name_en: 'Main',
+      location_description: '',
+      is_central: true,
+      status: 'active',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: 'w-2',
+      warehouse_code: 'WH-2',
+      name_ar: 'الفرعي',
+      name_en: 'Sub',
+      location_description: '',
+      is_central: false,
+      status: 'active',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+  ];
+  const balances: InventoryBalance[] = [
+    {
+      id: 'bal-1',
+      warehouse_id: 'w-1',
+      item_id: 'it-1',
+      available_quantity: 40,
+      reserved_quantity: 10,
+      total_quantity: 50,
+      updated_at: '2026-06-01T00:00:00Z',
+    },
+    {
+      id: 'bal-2',
+      warehouse_id: 'w-2',
+      item_id: 'it-1',
+      available_quantity: 15,
+      reserved_quantity: 0,
+      total_quantity: 15,
+      updated_at: '2026-06-01T00:00:00Z',
+    },
+  ];
+  const dist = buildWarehouseDistribution(warehouses, balances, [sampleItem]);
+  assert.equal(dist.length, 2);
+  assert.equal(dist[0].warehouseId, 'w-1');
+  assert.equal(dist[0].itemCount, 1);
+  assert.equal(dist[0].totalAvailable, 40);
+  assert.equal(dist[0].totalReserved, 10);
+  assert.equal(dist[1].totalQuantity, 15);
+});
+
+test('buildConsumptionTrendSeries tracks consumed vs received units over selected period', () => {
+  const ref = new Date('2026-06-15T12:00:00Z');
+  const movements: StockMovement[] = [
+    {
+      id: 'm1',
+      movement_number: 'M1',
+      warehouse_id: 'w-1',
+      item_id: 'it-1',
+      batch_id: null,
+      storage_location_id: null,
+      movement_type: 'issue',
+      quantity_change: -25,
+      balance_before: 100,
+      balance_after: 75,
+      unit: 'Box',
+      batch_number: 'B1',
+      expiry_date: null,
+      serial_number: '',
+      reference_type: 'stock_issue',
+      reference_id: 'i1',
+      reference_number: 'ISS-1',
+      idempotency_key: null,
+      notes: '',
+      performed_by: 'u-1',
+      created_at: '2026-06-15T08:00:00Z',
+    },
+    {
+      id: 'm2',
+      movement_number: 'M2',
+      warehouse_id: 'w-1',
+      item_id: 'it-1',
+      batch_id: null,
+      storage_location_id: null,
+      movement_type: 'receiving',
+      quantity_change: 60,
+      balance_before: 75,
+      balance_after: 135,
+      unit: 'Box',
+      batch_number: 'B2',
+      expiry_date: null,
+      serial_number: '',
+      reference_type: 'stock_receipt',
+      reference_id: 'r1',
+      reference_number: 'RCV-1',
+      idempotency_key: null,
+      notes: '',
+      performed_by: 'u-1',
+      created_at: '2026-06-13T08:00:00Z',
+    },
+  ];
+  const trend = buildConsumptionTrendSeries(movements, 7, ref);
+  assert.equal(trend.length, 7);
+  assert.equal(trend.reduce((s, p) => s + p.consumedUnits, 0), 25);
+  assert.equal(trend.reduce((s, p) => s + p.receivedUnits, 0), 60);
+  assert.equal(trend.reduce((s, p) => s + p.outwardEvents, 0), 1);
+});
+
+test('detectDelayedIssueRequests flags overdue open requests and ignores closed ones', () => {
+  const ref = new Date('2026-06-15T12:00:00Z');
+  const requests: IssueRequest[] = [
+    {
+      id: 'req-old',
+      request_number: 'REQ-OLD',
+      request_date: '2026-06-10',
+      department_id: 'd-1',
+      warehouse_id: 'w-1',
+      requested_by: 'u-1',
+      reviewed_by: null,
+      reviewed_at: null,
+      approved_by: null,
+      approved_at: null,
+      reason: 'Ward stock',
+      notes: '',
+      rejection_reason: '',
+      attachments: [],
+      status: 'open',
+      created_by: 'u-1',
+      created_at: '2026-06-10T09:00:00Z',
+      updated_at: '2026-06-10T09:00:00Z',
+    },
+    {
+      id: 'req-done',
+      request_number: 'REQ-DONE',
+      request_date: '2026-06-05',
+      department_id: 'd-1',
+      warehouse_id: 'w-1',
+      requested_by: 'u-1',
+      reviewed_by: null,
+      reviewed_at: null,
+      approved_by: null,
+      approved_at: null,
+      reason: 'Fulfilled',
+      notes: '',
+      rejection_reason: '',
+      attachments: [],
+      status: 'fully_issued',
+      created_by: 'u-1',
+      created_at: '2026-06-05T09:00:00Z',
+      updated_at: '2026-06-05T09:00:00Z',
+    },
+  ];
+  const delayed = detectDelayedIssueRequests(requests, ref, 3);
+  assert.equal(delayed.length, 1);
+  assert.equal(delayed[0].request.id, 'req-old');
+  assert.equal(delayed[0].daysOpen, 5);
+});
+
+test('buildRecentActivityFeed combines movements and audit logs while filtering USER_LOGIN noise', () => {
+  const userProfiles: UserProfile[] = [
+    {
+      id: 'u-1',
+      email: 'sk@hospital.aast.edu',
+      full_name_ar: 'أحمد أمين المخزن',
+      full_name_en: 'Ahmed Storekeeper',
+      role: 'storekeeper',
+      department_id: null,
+      phone: '',
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+  ];
+  const auditLogs: AuditLog[] = [
+    {
+      id: 'a-login',
+      user_id: 'u-1',
+      user_email: 'sk@hospital.aast.edu',
+      user_name: 'Ahmed Storekeeper',
+      action: 'USER_LOGIN',
+      document_type: 'auth_session',
+      document_id: 'u-1',
+      document_number: 'sk@hospital.aast.edu',
+      old_values: null,
+      new_values: null,
+      details: 'Login',
+      created_at: '2026-06-15T11:00:00Z',
+    },
+    {
+      id: 'a-rec',
+      user_id: 'u-1',
+      user_email: 'sk@hospital.aast.edu',
+      user_name: 'Ahmed Storekeeper',
+      action: 'POST_RECEIPT',
+      document_type: 'stock_receipt',
+      document_id: 'rec-1',
+      document_number: 'RCV-101',
+      old_values: null,
+      new_values: null,
+      details: 'Posted RCV-101',
+      created_at: '2026-06-15T10:00:00Z',
+    },
+  ];
+  const feed = buildRecentActivityFeed({
+    auditLogs,
+    movements: [],
+    userProfiles,
+    warehouses: [],
+    items: [sampleItem],
+  });
+  assert.equal(feed.length, 1);
+  assert.equal(feed[0].documentNumber, 'RCV-101');
+  assert.equal(feed[0].intent.section, 'receiving');
+});
+
+test('getDashboardQuickActions enforces role-based access control strictly', () => {
+  const adminActions = getDashboardQuickActions('super_admin').map((a) => a.id);
+  assert.equal(adminActions.includes('add_item'), true);
+  assert.equal(adminActions.includes('create_receipt'), true);
+  assert.equal(adminActions.includes('direct_issue'), true);
+  assert.equal(adminActions.includes('add_supplier'), true);
+
+  const deptActions = getDashboardQuickActions('department_user').map((a) => a.id);
+  assert.deepEqual(deptActions, ['create_issue_request', 'view_inventory', 'view_reports']);
+
+  const auditorActions = getDashboardQuickActions('auditor').map((a) => a.id);
+  assert.deepEqual(auditorActions, ['view_inventory', 'view_reports']);
+});
+
+test('computeStockHealthBreakdown partitions active items into mutually exclusive healthy, low, and out-of-stock buckets', () => {
+  const items: Item[] = [
+    sampleItem, // min 20, reorder 30 -> healthy if >= 31
+    { ...sampleItem, id: 'it-low', item_code: 'MED-102', barcode: 'B2', min_stock_level: 20, reorder_level: 30 },
+    { ...sampleItem, id: 'it-out', item_code: 'MED-103', barcode: 'B3', min_stock_level: 10, reorder_level: 20 },
+    { ...sampleItem, id: 'it-inactive', item_code: 'MED-104', barcode: 'B4', status: 'inactive' },
+  ];
+  const balances: InventoryBalance[] = [
+    {
+      id: 'b-1',
+      warehouse_id: 'w-1',
+      item_id: 'it-1',
+      available_quantity: 80,
+      reserved_quantity: 5,
+      total_quantity: 85,
+      updated_at: '2026-06-15T00:00:00Z',
+    },
+    {
+      id: 'b-2',
+      warehouse_id: 'w-1',
+      item_id: 'it-low',
+      available_quantity: 15,
+      reserved_quantity: 0,
+      total_quantity: 15,
+      updated_at: '2026-06-15T00:00:00Z',
+    },
+  ];
+  const health = computeStockHealthBreakdown(items, balances);
+  assert.equal(health.activeItemsCount, 3);
+  assert.equal(health.healthyCount, 1);
+  assert.equal(health.lowStockCount, 1);
+  assert.equal(health.outOfStockCount, 1);
+  assert.equal(health.healthPercentage, 33);
+  assert.equal(health.totalAvailableUnits, 95);
+  assert.equal(health.totalReservedUnits, 5);
+});
+

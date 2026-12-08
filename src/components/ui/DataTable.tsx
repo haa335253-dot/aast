@@ -283,9 +283,9 @@ export function DataTable<T>({
   const endItem = Math.min(sortedRows.length, safePage * pageSize);
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div className="mcc-card overflow-hidden">
       {/* Toolbar */}
-      <div className="p-4 border-b border-slate-200 space-y-3 no-print">
+      <div className="p-4 border-b border-[#DCE4EE] bg-white space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
             {onSearchChange && (
@@ -296,7 +296,7 @@ export function DataTable<T>({
                   value={localSearch}
                   onChange={(e) => setLocalSearch(e.target.value)}
                   placeholder={searchPlaceholder || t.search}
-                  className="w-full ps-9 pe-3 py-2 min-h-[40px] rounded-lg border border-slate-200 bg-slate-50/70 text-sm text-slate-900 focus:bg-white focus:border-[#1E56A0] focus:outline-none transition-colors"
+                  className="w-full ps-9 pe-3 py-2 min-h-[40px] rounded-lg border border-[#DCE4EE] bg-[#F4F7FB] text-sm text-slate-900 focus:bg-white focus:border-[#0891B2] focus:outline-none transition-colors"
                 />
               </div>
             )}
@@ -501,7 +501,7 @@ export function DataTable<T>({
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm border-collapse">
-            <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
+            <thead className="bg-[#F4F7FB] border-b border-[#DCE4EE] sticky top-0 z-10">
               <tr>
                 {selectable && (
                   <th className="w-10 px-3 py-3 text-center no-print">
@@ -510,7 +510,7 @@ export function DataTable<T>({
                       checked={allPagedSelected}
                       onChange={toggleAllPaged}
                       aria-label={isAr ? 'تحديد الكل' : 'Select all'}
-                      className="rounded border-slate-300 text-[#0F3D5E]"
+                      className="rounded border-slate-300 text-[#0B243B]"
                     />
                   </th>
                 )}
@@ -537,9 +537,9 @@ export function DataTable<T>({
                           <span>{col.header}</span>
                           {isSorted ? (
                             sortDir === 'asc' ? (
-                              <ArrowUp className="w-3.5 h-3.5 text-[#1E56A0]" />
+                              <ArrowUp className="w-3.5 h-3.5 text-[#0891B2]" />
                             ) : (
-                              <ArrowDown className="w-3.5 h-3.5 text-[#1E56A0]" />
+                              <ArrowDown className="w-3.5 h-3.5 text-[#0891B2]" />
                             )
                           ) : (
                             <ArrowUpDown className="w-3 h-3 text-slate-400" />
@@ -553,7 +553,7 @@ export function DataTable<T>({
                 })}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-[#EEF3F9]">
               {pagedRows.map((row) => {
                 const rowId = getRowId(row);
                 const isSelected = selectedSet.has(rowId);
@@ -562,7 +562,7 @@ export function DataTable<T>({
                     key={rowId}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
                     className={`min-h-[44px] transition-colors ${
-                      isSelected ? 'bg-[#EFF6FF]/60' : 'hover:bg-slate-50/90'
+                      isSelected ? 'bg-[#EFF6FF]/70' : 'hover:bg-[#F8FAFD]'
                     } ${onRowClick ? 'cursor-pointer' : ''}`}
                   >
                     {selectable && (
@@ -605,7 +605,7 @@ export function DataTable<T>({
 
       {/* Pagination Footer */}
       {sortedRows.length > 0 && (
-        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 no-print">
+        <div className="px-4 py-3 border-t border-[#DCE4EE] bg-[#F4F7FB] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 no-print">
           <div className="flex items-center gap-3">
             <span className="font-mono-tabular">
               {t.showing} {startItem}-{endItem} {t.of} {sortedRows.length}
